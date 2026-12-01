@@ -1,17 +1,61 @@
-# Konfiguracje wezlow - zawieraja klucze prywatne i PSK kanalow!
+# --- Dane wezla: klucze prywatne i klucze kanalow - NIGDY do repozytorium ---
 *.yaml
 *.yml
 *.cfg
-# Firmware, pakiety, serwer aktualizacji
+!.github/**/*.yml
+
+# --- Firmware, pakiety, pliki binarne (binarki Pico tylko w Releases) ---
 *.bin
-*.mtpk
-*.mt.json
 *.uf2
+*.elf
+*.map
+*.hex
+*.mtpk
+*.zip
+!docs/*.zip
+firmware-*/
 mtnod.txt
-# Python
+pelna.mtpk
+aktualizacja.mtpk
+
+# --- Logi, zdarzenia, podglady, maile ---
+*.log
+*.txt.gz
+pico_log_wezla_*
+pico_zdarzenia_*
+pico_starty_wezla_*
+pico_podglad_*
+logi_pico_*/
+*.eml
+*.db
+*.sqlite
+*.sqlite3
+
+# --- Python: srodowisko i sesje skryptu ---
 .pico_meshtastic_env/
+venv/
+.venv/
 __pycache__/
 *.pyc
-# Logi
-logi_pico_*/
-*.log
+pico_sesje.json
+
+# --- Arduino / edytory / system ---
+build/
+.vscode/
+.idea/
+.history/
+# KiCad: kopie zapasowe i blokady
+*-backups/
+*.lck
+_autosave-*
+fp-info-cache
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Sekrety ---
+.env
+*.pem
+*.key
