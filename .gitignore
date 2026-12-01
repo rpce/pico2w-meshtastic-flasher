@@ -1,17 +1,30 @@
-# Konfiguracje wezlow - zawieraja klucze prywatne i PSK kanalow!
-*.yaml
-*.yml
-*.cfg
-# Firmware, pakiety, serwer aktualizacji
+# System
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Edytory / editors
+.vscode/
+.idea/
+*.swp
+*~
+
+# KiCad: kopie zapasowe i pliki lokalne / backups and local files
+.history/
+*-backups/
+*.kicad_prl
+*.lck
+fp-info-cache
+_autosave-*
+*.bak
+
+# PlatformIO / build
+.pio/
+build/
 *.bin
-*.mtpk
-*.mt.json
-*.uf2
-mtnod.txt
+*.elf
+*.map
+
 # Python
-.pico_meshtastic_env/
 __pycache__/
 *.pyc
-# Logi
-logi_pico_*/
-*.log
