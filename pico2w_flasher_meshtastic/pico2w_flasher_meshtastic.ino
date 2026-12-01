@@ -27,6 +27,9 @@
 #include <hardware/resets.h>
 #include <hardware/structs/powman.h>
 #include <hardware/gpio.h>
+#include <hardware/pio.h>
+#include <hardware/clocks.h>
+#include <pico/mutex.h>
 #include <pico/unique_id.h>
 #include <stdarg.h>
 #include <time.h>
@@ -87,14 +90,17 @@ const char*  MDNS_NAME    = "pico-flasher";         // w trybie STA: http://pico
 // cmd[]: nazwy komend LoRa (zmieniane na stronie): wlacz, uspij, AP wlacz, AP wylacz, temperatura
 static const char* const CMD_KEYS[5] = { "cmd_on", "cmd_sleep", "cmd_ap_on", "cmd_ap_off", "cmd_temp" };
 static const char* const CMD_DEF[5]  = { "WLACZ_PICO", "USPIJ_PICO", "WLACZ_TRYB_AP", "WYLACZ_TRYB_AP", "TEMP_PICO" };
+// od 0.73: komendy krytyczne z nazwa do zmiany (krt[i] puste = nazwa domyslna; zmieniona - domyslna przestaje dzialac, HELP pokazuje "?")
+static const char* const KRT_DEF[8] = { "AKTUALIZUJ_INTERNET", "POBIERZ_INTERNET", "DOWNGRADE", "WGRAJ_PEWNY", "USUN_PAKIET", "INNA_PLYTKA", "PORT_WEZLA", "RESTART_PICO" };
+static const char* const STALE_KOM[10] = { "HELP", "WERSJE", "USPIJ_POWMAN", "SOL", "STRONA", "ZASOBY", "WYSLIJ_LOGI", "TERMOSTAT", "MODBUS", "PAKIETY" };
 // brakOdp: minuty ciszy wezla do odzyskiwania (0 = wylaczone); rstPin: GPIO impulsu resetu wezla (-1 = brak), rstHigh: aktywny stan wysoki
-struct Settings { String picoId, apSsid, apPass, tokSol, tokHash, staSsid, staPass, senders, url; bool tokSlabe; bool sta; int ch; bool logOn; String cmd[5];
+struct Settings { String picoId, apSsid, apPass, tokSol, tokHash, staSsid, staPass, senders, url; bool tokSlabe; bool sta; int ch; bool logOn; String cmd[5]; String krt[8]; String loraAdr; bool adrWymag;
                   int brakOdp, rstPin, rstSek; bool rstHigh;
                   String pmTime; int pmCzuw;
                   float vKor, vProg;
-                  String ipAllow;
+                  String ipAllow; String netTest; String pkgKlucz;
                   uint32_t dgDo, mtCzas;
-                  String netMode; int ethMod, ethSpi; bool logApiAuto; bool strona; int hop; bool zasLora; bool logFlash; String logFiltr; String mailSerwer, mailLogin, mailHaslo, mailDo; bool mailOn; bool plytka; int mailOkres; bool mailAlarm;
+                  String netMode; int ethMod, ethSpi; bool logApiAuto; bool strona; int hop; bool zasLora; bool logFlash; bool zewFlash; int xfSpi; String logFiltr; String mailSerwer, mailLogin, mailHaslo, mailDo; bool mailOn; bool plytka; int mailOkres; bool mailAlarm;
                   int termZr, termBrakMin; float termZal, termWyl, termPop; bool termBrakZal, termNisko;   // termostat GP15
                   bool mbOn; int mbBaud, mbOdpyt, mbWysyl, termMb; String mb[8];                          // Modbus RTU (RS485)                  // tryb sieci: "wifi" (domyslnie) albo "brak" (Wi-Fi wylaczone; awaryjnie LoRa)
                   String staIp, staMask, staGw, staDns;
@@ -246,7 +252,7 @@ static volatile bool bootReportWanted = false;     // start Pico z wlaczenia zas
 static volatile bool resetNodeAfterUpdate = false; // po aktualizacji programu Pico: jednorazowy reset wezla (RTS)
 static String dlPiasek;                            // piasek z komendy POBIERZ_INTERNET (czesc klucza podpisu mtnod.txt)
 static int  dlReq = -1;                             // pobieranie z internetu: 0 pelna, 1 aktualizacja, 2 pico (rdzen 0)
-static bool updReq = false;                         // AKTUALIZUJ_INTERNET (rdzen 0)
+static bool updReq = false; static String pewnyCo;  // od 0.71: WGRAJ_PEWNY:FULL|UPDATE|KONFIG|OTA                         // AKTUALIZUJ_INTERNET (rdzen 0)
 static uint32_t pendingFlashAt = 0;                 // start wgrywania po wyslaniu odpowiedzi LoRa
 bool urlOk(const String& u);
 void netService();
@@ -304,7 +310,8 @@ void parseCmdLine(const char* l);
 void heltecText(const uint8_t* in, int n);
 void loraCmd(const char* msg, uint32_t from, uint32_t id);
 void queueLora(const String& txt, uint32_t delayMs, bool needName = false);
-bool nazwaOk(const String& v);
+static volatile int lcIdx = -1;                      // od 0.74: komenda krytyczna wywolana zmieniona nazwa (odpowiedz podaje te nazwe)
+bool nazwaOk(const String& v); String krtTxt(); String loraAdres();
 void apWezService();
 void wezelOkService();
 void usbPowrotService();
@@ -317,9 +324,14 @@ String mqttTxt();
 void mqDolService();
 void xfWykryj();
 String xfTxt();
+String netTxt();
+void xfUstaw(const char* skad);
+void xfZegar();
+String xfTestReczny();
 bool senderAllowed(uint32_t from);
 const char*  PKG_PATH     = "/fw.pkg";
 const char*  PKG_OK_PATH  = "/fw.ok";     // znacznik: pakiet kompletny i zweryfikowany
+const char*  PKG_TMP      = "/fw.new";    // odbior na zewnetrzny flash: nowy pakiet, poki stary jeszcze jest (od 0.61)
 const char*  DL_INFO_PATH = "/dl.info";   // co pobrano z internetu: typ|wersja|rozmiar|crc
 const char*  PICO_DL_PATH = "/pico_dl.bin";  // program Pico pobrany z internetu (czeka na AKTUALIZUJ_INTERNET)
 const char*  PICO_LORA_FLAG = "/pico_lora.txt";
@@ -328,6 +340,9 @@ const char*  UPD_OCZEK = "/upd.txt";             // maly FS: znacznik kompilacji
 // ---- Komunikacja między rdzeniami ----
 // reqCmd: 1 reset RTS, 2 bootloader, 4 restart hosta, 5 test bootloadera, 6 flashowanie, 7 konfiguracja, 8 test pinu resetu
 static volatile uint8_t  reqCmd = 0;
+static volatile bool flTylkoOta = false;            // od 0.65: z pelnego pakietu tylko obraz OTA (bez kasowania)
+static volatile bool flTylkoApp = false;            // od 0.66: z pelnego (podzielonego) pakietu sam program - aktualizacja bez kasowania
+static volatile bool pkgWgranyFlag = false;         // rdzen 1 -> 0: pakiet wgrany w calosci (zapis w opisie slotu)
 static volatile uint32_t core1Beat = 0;
 // Rdzen 1 (USB) bez obiegu > 1 s. Zapis na flash i odczyt BOOTSEL z rdzenia 0 czekaja, az rdzen 1 sie zatrzyma
 // (idleOtherCore) - gdy rdzen 1 utknal w przerwaniu USB, rdzen 0 stanalby razem z nim. Wtedy zapisy czekaja.
@@ -341,6 +356,7 @@ static volatile uint8_t fwState = 0;
 static volatile int     fwPct = 0;
 static char             fwMsg[200] = "brak";
 static String           upIp;                // adres, ktory rozpoczal odbior (/fw_begin)
+static String           upTresc;                  // od 0.66: CRC zawartosci pakietu ze skryptu (do pomijania identycznych)
 static bool             upActive = false;   // trwa przyjmowanie pakietu firmware
 static uint32_t         upLastMs = 0;       // ostatni fragment (przerwany odbior wygasa po 60 s)
 static uint32_t upTotal = 0, upTotalCrc = 0, upNext = 0;
@@ -348,10 +364,12 @@ static uint32_t upTotal = 0, upTotalCrc = 0, upNext = 0;
 // Tryb API Meshtastic (ramki 0x94 0xC3) - tylko na czas wysylania konfiguracji
 static const uint32_t   CFG_OFFSET = 0xFFFFFFFF;   // wpis pakietu z konfiguracja (nie flashowany)
 static const uint32_t   INFO_OFFSET = 0xFFFFFFFE;  // wpis z opisem pakietu (nie flashowany)
+static const uint32_t   CFGP_OFFSET = 0xFFFFFFFC;  // konfiguracja zaszyfrowana kluczem Pico (od 0.63)
 static const uint32_t   CFGX_OFFSET = 0xFFFFFFFD;  // konfiguracja ZASZYFROWANA (pakiet z serwera, od 0.40)
 const char* CFGX_KEY_PATH = "/cfgx.key";            // klucz do niej (z hasla i piasku przy pobraniu)
 const char* CFGX_DEC_PATH = "/cfg.dec";             // odszyfrowana konfiguracja - tylko na czas wysylania
 const char* PKG_INFO_PATH  = "/pkg.info";          // opis pakietu zapisanego na Pico
+const char* PKG_META_PATH  = "/pkg.meta";          // od 0.65: nr kolejny, wgrany w calosci, pewny
 const char* NODE_INFO_PATH = "/node.info";         // co i kiedy wgrano do wezla
 static char opTime[24] = "";
 static String pkgMode = "";                        // tryb pakietu z opisu ("aktualizacja (sam program)", "pelna instalacja...")                       // czas zlecenia (z komputera / przegladarki)
@@ -404,7 +422,7 @@ static void mqDodaj(MqMsg* q, uint8_t& n, const char* topic, size_t tl, const ui
 static volatile bool     apiConfigDone = false;
 static volatile uint32_t apiFrames = 0;
 static volatile uint32_t logNodeNum = 0;    // z linii logu "Use nodenum 0x..."
-static volatile bool nodeBootSeen = false;   // po resecie: przyszedl ESP-ROM albo "Booted," (gdy linia "Use nodenum" zginie na USB)
+static volatile bool nodeBootSeen = false; static bool wnbOdRazu = false;   // po resecie: przyszedl ESP-ROM albo "Booted," (gdy linia "Use nodenum" zginie na USB)
 static volatile uint32_t lastRxMs = 0;
 static volatile uint32_t usbRomMs = 0, usbEntryMs = 0;  // start wezla: ESP-ROM i "entry 0x..." (okno sprawdzania zaciecia USB)
 static volatile bool usbBaner = false;                   // baner Meshtastic doszedl - start przeszedl przez przelaczenie USB
@@ -448,7 +466,7 @@ static void etapZapisz(int etap, int proba) {
     if (f) { f.printf("%d|%d|%s", etap, proba, opTime); f.close(); }
     String t = readFileStr(ETAP_PATH); ok = t.startsWith(String(etap) + "|" + String(proba) + "|");
   }
-  const char* nazwa = etap == 1 ? "etap 1 - zapis obrazow (firmware, OTA, LittleFS)" : "etap 2 - konfiguracja";
+  const char* nazwa = etap == 1 ? (flTylkoApp ? "etap 1 - zapis programu (aktualizacja)" : "etap 1 - zapis obrazow (firmware, OTA, LittleFS)") : "etap 2 - konfiguracja";
   if (proba > 0)                                        // wznowienie po restarcie Pico: etap z dziennika, nie od poczatku
     logf("[FLASH] Dziennik: wznowienie - %s, ponowienie %d/3%s%s\n", nazwa, proba,
          etap == 2 ? " (obrazy zapisane i sprawdzone MD5 przed restartem Pico)" : "", ok ? "" : " - BLAD ZAPISU DZIENNIKA!");
@@ -463,7 +481,7 @@ static volatile int etapStart = 0, etapStartProba = 0; static volatile bool etap
 static const uint32_t CFG_BOOT_WAIT_MS = 60000;    // pierwszy start wezla: klucze, zapis plikow, GPS, BT
 static const uint32_t CFG_RETRY_WAIT_MS = 30000;   // przed ponowieniem konfiguracji
 static const uint32_t ACK_TIMEOUT_MS = 8000;       // np. zmiana regionu LoRa przestawia radio - trwa
-#define PICO_VER "0.56"
+#define PICO_VER "0.84"
 #include "skrypt_py.h"                               // wyslij_firmware.py do pobrania ze strony
 constexpr bool verEq(const char* a, const char* b) { return *a == *b && (*a == 0 || verEq(a + 1, b + 1)); }
 static_assert(verEq(SKRYPT_PY_WERSJA, PICO_VER),
@@ -476,6 +494,8 @@ static volatile uint32_t picoRebootAt = 0;         // zaplanowany restart Pico (
 // Slad ostatniego kroku w rejestrze watchdoga (przetrwa restart z watchdoga)
 static const uint32_t CRUMB_MAGIC = 0x50494331;
 #define PLANNED_MAGIC 0x52455354u   // watchdog scratch[2]: restart na zadanie (nie zawieszenie)
+// watchdog scratch[5]: 0xB007nnnn - ile restartow z watchdoga z rzedu (niezleconych) krotko po starcie (od 0.62)
+static bool xfAwaryjnie = false;      // >= 3 takie restarty: start bez zewnetrznego flasha
 enum { CR_IDLE = 0, CR_USB_DEINIT, CR_USB_INIT, CR_BOOTWAIT, CR_API, CR_CFG, CR_FLASH, CR_REBOOTWAIT, CR_UPLOAD, CR_BR_USB, CR_USB_READ, CR_USB_TASK, CR_USB_STALL };
 static const char* const CRUMB_NAMES[] = { "praca normalna", "restart hosta USB (deinit)", "restart hosta USB (init)",
   "czekanie na start wezla", "laczenie API", "wysylanie konfiguracji", "flashowanie ESP", "czekanie na restart wezla",
@@ -556,8 +576,9 @@ static bool   plogWrapped = false;
 static uint32_t plogTotal = 0, plogSaved = 0;
 static uint32_t zdBlad = 0;                         // nieudane zapisy zdarzen (brak miejsca na malym FS)
 static volatile uint32_t zasPauza = 0;               // dluga operacja strony (pobieranie logow) - kontrola zasobow pomija 15 s
-void logZwolnij(uint32_t potrzeba);
+void logZwolnij(uint32_t potrzeba, FS* gdzie = &LittleFS);
 void nlUsunWszystkie();
+uint32_t nlRozmiar();                                 // suma rozmiarow kawalkow logow wezla
 uint32_t miejsceNaPakiet(bool picoUpd);
 String logiFlashTxt();
 void nlInit();      // zdarzenia Pico: ile bajtow od startu / ile zapisano do flasha
@@ -855,7 +876,7 @@ void espWylaczWatchdogi() {
   bool ok = espWriteReg(B + 0xB0, 0x50D83AA1) && espWriteReg(B + 0x98, 0) && espWriteReg(B + 0xB0, 0);
   uint32_t swd = 0;
   ok = ok && espWriteReg(B + 0xB8, 0x8F1D312A) && espReadReg(B + 0xB4, &swd) && espWriteReg(B + 0xB4, swd | (1UL << 31)) && espWriteReg(B + 0xB8, 0);
-  logText(ok ? "[ESP] Watchdogi RTC wylaczone na czas flashowania\n" : "[ESP] UWAGA: nie udalo sie wylaczyc watchdogow RTC\n");
+  logText(ok ? "[ESP] Watchdogi RTC ESP32-S3 wylaczone na czas flashowania\n" : "[ESP] UWAGA: nie udalo sie wylaczyc watchdogow RTC ESP32-S3\n");
 }
 
 // Wejście w bootloader + SYNC
@@ -1186,7 +1207,89 @@ void apiPump(uint32_t ms) {
 // ---- Opis pakietu i historia wgran (pliki tekstowe na Pico) ----
 // (funkcje malego FS tutaj, nie przy #include - inaczej prototypy Arduino trafiaja przed definicje struktur)
 static bool naMalym(const char* p) { for (const char* m : MALY_PLIKI) if (!strcmp(p, m)) return true; return false; }
-FS& fsP(const char* p) { return malyOk && naMalym(p) ? MalyFS : LittleFS; }
+// Pakiet wezla (od 0.61): na zewnetrznym flashu, gdy aktywny (nowy pakiet zawsze tam); stary pakiet z flasha
+// wewnetrznego zostaje tam do przyjecia nowego. Uklad wylaczony -> pakiet z ukladu niewidoczny.
+extern FS XfFS; extern uint8_t xfStan;
+static bool naPakiet(const char* p) { return p == PKG_PATH || p == PKG_INFO_PATH || p == PKG_OK_PATH || p == PKG_META_PATH || !strcmp(p, PKG_PATH) || !strcmp(p, PKG_INFO_PATH) || !strcmp(p, PKG_OK_PATH) || !strcmp(p, PKG_META_PATH); }
+static volatile bool pkgNaXf = false;              // gdzie lezy pakiet - ustalane tylko na rdzeniu 0 przy zmianach (pytania o pakiet nie dotykaja ukladu)
+FS& pkgFs() { return pkgNaXf && xfStan == 1 ? XfFS : LittleFS; }
+static uint32_t pklGen = 1;                          // od 0.79: zmiana pakietow -> lista pakietow liczona od nowa (inaczej z pamieci)
+static inline void pklZmiana() { pklGen++; }
+void pkgUstalGdzie() { pklZmiana(); pkgNaXf = xfStan == 1 && (XfFS.exists(PKG_PATH) || !LittleFS.exists(PKG_PATH)); }
+// od 0.75: rdzen 1 czyta pakiet z flasha wewnetrznego (wgrywanie / konfiguracja) - LittleFS nie jest bezpieczny dla dwoch rdzeni naraz,
+// wiec rdzen 0 w tym czasie nie dotyka duzego LittleFS (strona, lista pakietow, raporty, zapis logow wezla) - dane z ostatniego odczytu
+static bool lfsZajety() { return fwState == 1 && !pkgNaXf && get_core_num() == 0; }
+static void lfsInfo(FSInfo& fi) {
+  static FSInfo c; static bool jest = false;
+  if (lfsZajety() && jest) { fi = c; return; }
+  LittleFS.info(fi); c = fi; jest = true;
+}
+FS& fsP(const char* p) { if (p == PKG_TMP || !strcmp(p, PKG_TMP)) return XfFS; if (naPakiet(p)) return pkgFs(); return malyOk && naMalym(p) ? MalyFS : LittleFS; }
+void pkgUsunWewn() { for (const char* f : { PKG_OK_PATH, PKG_PATH, PKG_INFO_PATH, PKG_META_PATH }) LittleFS.remove(f); pkgUstalGdzie(); }   // tylko flash wewnetrzny
+void pkgUsunWszedzie() {                              // pakiet wezla z obu miejsc (przed nowym / na zadanie)
+  for (const char* f : { PKG_OK_PATH, PKG_PATH, PKG_INFO_PATH, PKG_META_PATH }) { LittleFS.remove(f); if (xfStan == 1) XfFS.remove(f); }
+  pkgUstalGdzie();
+}
+String readFileStr(const char* path);
+String infoLine(const String& all, const char* prefix);
+// ---- Dwa pakiety na zewnetrznym flashu (od 0.65) ----
+// Slot 1 = pliki pakietu jak dotad (na nim dzialaja wszystkie operacje), slot 2 = drugi pakiet (tylko na ukladzie).
+// Operacja na slocie 2 = najpierw zamiana nazw (szybka, bez kopiowania). Opis slotu: nr kolejny, wgrany, pewny.
+// Przy nowym pakiecie zostaje tylko pakiet "pewny" - maksymalnie dwa pakiety.
+static const char* const S2P[4] = { "/fw2.pkg", "/fw2.ok", "/pkg2.info", "/pkg2.meta" };
+static const char* CFGX2_KEY = "/cfgx2.key";
+static const char* WEZEL_PART = "/wezel.part";        // od 0.66: rozklad partycji ostatnio zainstalowanego w calosci firmware
+bool slot2Jest() { return xfStan == 1 && XfFS.exists(S2P[0]); }
+String metaTxt(int s) {
+  if (s == 1) return readFileStr(PKG_META_PATH);
+  if (xfStan != 1) return "";
+  File f = XfFS.open(S2P[3], "r"); if (!f) return "";
+  String t = f.readString(); f.close(); return t;
+}
+long metaInt(int s, const char* k) { String l = infoLine(metaTxt(s), k); return l.length() ? l.substring(strlen(k)).toInt() : 0; }
+void metaZapisz(int s, long nr, bool wgr, bool pew) {
+  pklZmiana();
+  const char* p = s == 1 ? PKG_META_PATH : S2P[3];
+  String tr = infoLine(metaTxt(s), "tresc=");          // CRC zawartosci (bez opisu) zostaje - odczyt przed otwarciem do zapisu
+  File o = (s == 1 ? fsP(PKG_META_PATH) : XfFS).open(p, "w");
+  if (o) { o.printf("nr=%ld\nwgrany=%d\npewny=%d\n%s\n", nr, wgr ? 1 : 0, pew ? 1 : 0, tr.c_str()); o.close(); }
+}
+void metaUstawTresc(int s, const String& t) {          // od 0.66: CRC zawartosci pakietu (obrazy + konfiguracja, bez opisu) ze skryptu
+  pklZmiana();
+  String m = metaTxt(s); int i = m.indexOf("tresc="); if (i >= 0) { int e = m.indexOf('\n', i); m.remove(i, e < 0 ? m.length() - i : e - i + 1); }
+  if (t.length()) m += "tresc=" + t + "\n";
+  File o = (s == 1 ? fsP(PKG_META_PATH) : XfFS).open(s == 1 ? PKG_META_PATH : S2P[3], "w"); if (o) { o.print(m); o.close(); }
+}
+void slot2Usun() { pklZmiana(); if (xfStan == 1) for (const char* p : S2P) XfFS.remove(p); LittleFS.remove(CFGX2_KEY); }
+void loadPkgMode();
+bool slotyZamien() {                                   // slot 1 <-> slot 2 (oba na ukladzie)
+  pklZmiana();
+  if (xfStan != 1 || !pkgNaXf) return false;
+  const char* a[4] = { PKG_PATH, PKG_OK_PATH, PKG_INFO_PATH, PKG_META_PATH };
+  for (int i = 0; i < 4; i++) {
+    bool ea = XfFS.exists(a[i]), eb = XfFS.exists(S2P[i]);
+    if (ea && !XfFS.rename(a[i], "/slot.swp")) return false;
+    if (eb) XfFS.rename(S2P[i], a[i]);
+    if (ea) XfFS.rename("/slot.swp", S2P[i]);
+  }
+  bool ka = LittleFS.exists(CFGX_KEY_PATH), kb = LittleFS.exists(CFGX2_KEY);   // klucz konfiguracji z serwera idzie z pakietem
+  if (ka) LittleFS.rename(CFGX_KEY_PATH, "/cfgx.swp");
+  if (kb) LittleFS.rename(CFGX2_KEY, CFGX_KEY_PATH);
+  if (ka) LittleFS.rename("/cfgx.swp", CFGX2_KEY);
+  pkgUstalGdzie(); loadPkgMode();
+  return true;
+}
+void pkgPrzedNowym() {                                 // przed nowym pakietem (skrypt, internet)
+  pklZmiana();
+  if (xfStan != 1) return;
+  XfFS.remove("/slot.swp");
+  if (slot2Jest() && !metaInt(2, "pewny=")) slot2Usun();
+  if (pkgNaXf && XfFS.exists(PKG_PATH) && metaInt(1, "pewny=")) {
+    slot2Usun(); slotyZamien();
+    logText("[PICO] Pakiet oznaczony jako pewny zostaje (drugi pakiet na zewnetrznym flashu)\n");
+  }
+}
+long pkgNastNr() { long a = metaInt(1, "nr="), b = slot2Jest() ? metaInt(2, "nr=") : 0; return (a > b ? a : b) + 1; }
 String readFileStr(const char* path) {
   File f = fsP(path).open(path, "r"); if (!f) return "";
   String s = f.readString(); f.close(); return s;
@@ -1205,14 +1308,15 @@ String opTimeStr() {
 void noteNodeInfo(bool fw, bool cfg, bool erased) {
   String pkg = readFileStr(PKG_INFO_PATH), old = readFileStr(NODE_INFO_PATH);
   String fwPart = infoLine(old, "FW|"), cfgPart = infoLine(old, "CFG|"), otaPart = infoLine(old, "OTA|");
-  bool tylkoOta = infoLine(pkg, "tryb:").indexOf("tylko OTA") >= 0;   // samo OTA nie zmienia wpisu o firmware
+  bool tylkoOta = flTylkoOta || infoLine(pkg, "tryb:").indexOf("tylko OTA") >= 0;   // samo OTA nie zmienia wpisu o firmware
   if (fw && !tylkoOta) {
     fwPart = "FW|" + opTimeStr() + ": ";
-    for (const char* k : { "firmware:", "ota:", "littlefs:", "tryb:" }) {
+    if (flTylkoApp) fwPart += infoLine(pkg, "firmware:") + " ; tryb: aktualizacja z pakietu - sam program (bez kasowania)";   // od 0.75: OTA i LittleFS nietkniete
+    else for (const char* k : { "firmware:", "ota:", "littlefs:", "tryb:" }) {
       String l = infoLine(pkg, k); if (l.length()) fwPart += l + " ; ";
     }
   }
-  if (fw) {
+  if (fw && !flTylkoApp) {
     String o = infoLine(pkg, "ota:");
     if (o.length()) otaPart = "OTA|" + opTimeStr() + ": " + o;              // OTA pamietane osobno - aktualizacja go nie zmienia
     else if (erased) otaPart = "OTA|" + opTimeStr() + ": brak (flash skasowany)";
@@ -1394,10 +1498,16 @@ bool apiWaitReboot(uint32_t prevNode) {
   usbWriteAll(API_DISC, sizeof(API_DISC));
   apiPump(300);
   apiMode = false;
-  uint32_t t0 = millis();
-  while (millis() - t0 < 15000 && !logNodeNum) apiPump(100);
+  uint32_t t0 = millis(); bool cisza = false; nodeBootSeen = false;
+  while (millis() - t0 < 15000 && !logNodeNum) {
+    apiPump(100);
+    // wezel juz wystartowal (ESP-ROM), a USB zamilklo na 4 s: restart hosta od razu - wczesny restart sie udaje,
+    // pozny (po kilkudziesieciu s ciszy) potrafil zawiesic rdzen 1 (testy 0.56 i 0.62)
+    if (nodeBootSeen && lastRxMs && millis() - lastRxMs > 4000) { cisza = true; break; }
+  }
   if (!logNodeNum) {                                   // logi stanely - odzyskanie USB i odczyt numeru przez API
-    logText("[CFG] Brak logow po restarcie wezla\n");
+    logText(cisza ? "[CFG] Po restarcie wezla USB milczy 4 s - restart hosta od razu\n" : "[CFG] Brak logow po restarcie wezla\n");
+    wnbOdRazu = cisza;
     if (!waitNodeBoot()) return false;
     apiPump(5000);
     if (!logNodeNum) {
@@ -1417,11 +1527,12 @@ bool apiWaitReboot(uint32_t prevNode) {
 // Bez tego odbior z ESP32-S3 czasem staje po starcie nowego programu.
 bool waitNodeBoot() {
   crumb(CR_BOOTWAIT);
+  bool odRazu = wnbOdRazu; wnbOdRazu = false;          // ustawione przez apiWaitReboot: wezel wystartowal i USB milczy
   lastRxMs = 0;                                      // logNodeNum zerowany przed resetem (runSeqBlocking/rstPulse)
   // Najpierw bez restartu hosta: restart w trakcie wylaczania/wlaczania USB przez startujacy wezel
   // (pierwszy start po kasowaniu) potrafil zawiesic TinyUSB -> watchdog (test 0.40)
   // Start potwierdza linia "Use nodenum" (logNodeNum); same plynace logi tego nie dowodza (Debug log = logi zawsze)
-  { uint32_t t0 = millis();
+  if (!odRazu) { uint32_t t0 = millis();
     while (millis() - t0 < 10000) {
       apiPump(100);
       if (millis() - t0 > 3000 && cdcIdx != 0xFF && lastRxMs && millis() - lastRxMs < 2000 && (logNodeNum || (nodeBootSeen && millis() - t0 > 6000))) {
@@ -1479,10 +1590,77 @@ static bool cfgxOdszyfruj(File& f, uint32_t pos, uint32_t len, String& err) {
   if (!ok) { LittleFS.remove(CFGX_DEC_PATH); err = "blad zapisu"; return false; }
   return true;
 }
+// ---- Konfiguracja w pakiecie zaszyfrowana kluczem Pico (od 0.63) ----
+// Po weryfikacji pakietu Pico szyfruje w miejscu blok konfiguracji (klucze prywatne, PSK kanalow) - moduł zewnetrznego
+// flasha da sie wyjac. Ten sam rozmiar: strumien blok i = HMAC(K, crc|rozmiar|"MTCFPICO"|i), wpis dostaje offset CFGP.
+// Klucz K: losowy, tylko w ustawieniach Pico (nigdy nie pokazywany). Integralnosc: CRC pakietu liczone po odszyfrowaniu.
+static bool pkgKlucz(uint8_t k[32]) {
+  if (cfg.pkgKlucz.length() == 64 && hexBytes(cfg.pkgKlucz, k, 32)) return true;
+  for (int i = 0; i < 8; i++) { uint32_t r = rp2040.hwrand32(); memcpy(k + 4 * i, &r, 4); }
+  cfg.pkgKlucz = hexStr(k, 32); saveSettings();
+  logText("[PICO] Utworzono klucz Pico do szyfrowania konfiguracji w pakietach\n");
+  return true;
+}
+static void cfgpStrumien(const uint8_t k[32], uint32_t crc, uint32_t rozm, uint32_t off, uint8_t* d, size_t n) {
+  uint8_t in[20], blk[32]; uint32_t bi = 0xFFFFFFFF;
+  memcpy(in, &crc, 4); memcpy(in + 4, &rozm, 4); memcpy(in + 8, "MTCFPICO", 8);
+  for (size_t j = 0; j < n; j++) {
+    uint32_t p = off + j, b = p / 32;
+    if (b != bi) { bi = b; in[16] = b >> 24; in[17] = b >> 16; in[18] = b >> 8; in[19] = b; hmacSha256((const char*)k, 32, (const char*)in, 20, blk); }
+    d[j] ^= blk[p % 32];
+  }
+}
+// Szyfrowanie W TRAKCIE ODBIORU (od 0.64): kazdy kawalek przed zapisem. Zmiana gotowego pliku w srodku zmusza
+// LittleFS do przepisania calej reszty pliku (kopia przy zapisie) - przy 1,8 MB to ~30 s i watchdog.
+// Warunek: naglowek z tabela w pierwszym kawalku (pozycja 0). Inaczej pakiet zostaje jawny (bez szyfrowania).
+static struct { bool akt; uint32_t crc, rozm, cp, cl; uint8_t k[32]; } cfgpS;
+static void cfgpStart(uint32_t crc, uint32_t rozm) { memset(&cfgpS, 0, sizeof(cfgpS)); cfgpS.akt = pkgKlucz(cfgpS.k); cfgpS.crc = crc; cfgpS.rozm = rozm; }
+static bool cfgpStop() { bool z = cfgpS.akt && cfgpS.cl; memset(&cfgpS, 0, sizeof(cfgpS)); return z; }
+static void cfgpKawalek(uint8_t* d, size_t n, uint32_t pos) {
+  if (!cfgpS.akt) return;
+  if (pos == 0) {
+    PkgHdr h; cfgpS.cl = 0;
+    if (n < sizeof(h)) { cfgpS.akt = false; return; }
+    memcpy(&h, d, sizeof(h));
+    uint32_t tl = sizeof(h) + h.count * sizeof(PkgEnt);
+    if (memcmp(h.magic, "MTPK", 4) || h.count > 8 || n < tl) { cfgpS.akt = false; return; }
+    for (int i = 0; i < h.count; i++) {
+      PkgEnt e; memcpy(&e, d + sizeof(h) + i * sizeof(PkgEnt), sizeof(e));
+      if (e.offset == CFG_OFFSET && e.csize && e.csize <= 16384 && e.dataPos >= tl && e.dataPos + e.csize <= cfgpS.rozm) {
+        cfgpS.cp = e.dataPos; cfgpS.cl = e.csize; e.offset = CFGP_OFFSET;
+        memcpy(d + sizeof(h) + i * sizeof(PkgEnt), &e, sizeof(e)); break;
+      }
+    }
+    if (!cfgpS.cl) { cfgpS.akt = false; return; }      // brak jawnej konfiguracji (albo CFGX z serwera)
+  }
+  if (!cfgpS.cl) return;
+  uint32_t cp = cfgpS.cp, ce = cfgpS.cp + cfgpS.cl;
+  if (pos < ce && pos + n > cp) {
+    uint32_t a = pos > cp ? pos : cp, z = pos + n < ce ? pos + n : ce;
+    cfgpStrumien(cfgpS.k, cfgpS.crc, cfgpS.rozm, a - cp, d + (a - pos), z - a);
+  }
+}
+// Odszyfrowanie bloku CFGP do pliku tymczasowego (jak konfiguracja z serwera)
+static bool cfgpOdszyfruj(File& f, const PkgEnt& en, String& err) {
+  String exp = readFileStr(PKG_OK_PATH); exp.trim();
+  uint32_t crc = strtoul(exp.c_str(), nullptr, 16), rozm = f.size();
+  if (!exp.length() || !en.csize || en.csize > 16384) { err = "brak danych do odszyfrowania konfiguracji"; return false; }
+  uint8_t k[32];
+  if (!(cfg.pkgKlucz.length() == 64 && hexBytes(cfg.pkgKlucz, k, 32))) { err = "brak klucza Pico - konfiguracja zaszyfrowana na innym Pico, wyslij pakiet ponownie"; return false; }
+  uint8_t* b = (uint8_t*)malloc(en.csize); if (!b) { err = "brak pamieci"; return false; }
+  bool ok = f.seek(en.dataPos) && f.read(b, en.csize) == (int)en.csize;
+  if (ok) cfgpStrumien(k, crc, rozm, 0, b, en.csize);
+  memset(k, 0, 32);
+  if (ok && memcmp(b, "MTCF", 4)) { ok = false; err = "konfiguracja zaszyfrowana kluczem innego Pico - wyslij pakiet ponownie"; }
+  else if (!ok) err = "odczyt konfiguracji z pakietu";
+  if (ok) { File d = LittleFS.open(CFGX_DEC_PATH, "w"); ok = d && d.write(b, en.csize) == en.csize; if (d) d.close(); if (!ok) err = "blad zapisu"; }
+  memset(b, 0, en.csize); free(b);
+  return ok;
+}
 bool sendConfigAny(File& f, const PkgEnt& en, bool afterFlash) {
-  if (en.offset != CFGX_OFFSET) return sendConfig(f, en, afterFlash);
+  if (en.offset != CFGX_OFFSET && en.offset != CFGP_OFFSET) return sendConfig(f, en, afterFlash);
   String err;
-  if (!cfgxOdszyfruj(f, en.dataPos, en.csize, err)) return cfgFail(err.c_str());
+  if (!(en.offset == CFGP_OFFSET ? cfgpOdszyfruj(f, en, err) : cfgxOdszyfruj(f, en.dataPos, en.csize, err))) { LittleFS.remove(CFGX_DEC_PATH); return cfgFail(err.c_str()); }
   File d = LittleFS.open(CFGX_DEC_PATH, "r");
   PkgEnt e2 = en; e2.offset = CFG_OFFSET; e2.dataPos = 0; e2.size = e2.csize = d ? d.size() : 0;
   bool ok = d && sendConfig(d, e2, afterFlash);
@@ -1573,6 +1751,7 @@ void queueLora(const String& txt, uint32_t delayMs, bool needName) {
   if (loraQn < sizeof(loraQ) / sizeof(loraQ[0])) {
     LoraMsg& m = loraQ[loraQn++];
     String t = (cfg.nazwa != MDNS_NAME && txt.startsWith("PICO:")) ? "PICO " + cfg.nazwa + ":" + txt.substring(5) : txt;   // kilka Pico w sieci - kto pisze
+    for (int i = 0; i < 8; i++) if (cfg.krt[i].length()) t.replace(KRT_DEF[i], i == lcIdx ? cfg.krt[i] : String("?"));   // zmienione nazwy: w odpowiedzi ta uzyta, poza nia "?"
     strncpy(m.txt, t.c_str(), sizeof(m.txt) - 1); m.txt[sizeof(m.txt) - 1] = 0;
     m.born = millis(); m.at = m.born + delayMs; m.needName = needName; ok = true;
   }
@@ -1651,7 +1830,7 @@ bool configFromPackage() {
     logText("[PICO] Pakiet USZKODZONY w pamieci Pico (CRC niezgodne) - konfiguracja nie wyslana\n");
     return cfgFail("pakiet uszkodzony w pamieci Pico (CRC) - wyslij/pobierz ponownie");
   }
-  File f = LittleFS.open(PKG_PATH, "r");
+  File f = fsP(PKG_PATH).open(PKG_PATH, "r");
   if (!f) return cfgFail("brak pakietu na Pico");
   PkgHdr h;
   if (f.read((uint8_t*)&h, sizeof(h)) != sizeof(h) || memcmp(h.magic, "MTPK", 4) != 0 || h.count > 8) {
@@ -1659,7 +1838,7 @@ bool configFromPackage() {
   }
   PkgEnt e; bool found = false;
   for (int i = 0; i < h.count && !found; i++)
-    if (f.read((uint8_t*)&e, sizeof(e)) == sizeof(e) && (e.offset == CFG_OFFSET || e.offset == CFGX_OFFSET)) found = true;
+    if (f.read((uint8_t*)&e, sizeof(e)) == sizeof(e) && (e.offset == CFG_OFFSET || e.offset == CFGX_OFFSET || e.offset == CFGP_OFFSET)) found = true;
   if (!found) { f.close(); return cfgFail("w pakiecie nie ma konfiguracji"); }
   bool ok = sendConfigAny(f, e, false);
   f.close();
@@ -1672,15 +1851,43 @@ bool configFromPackage() {
 }
 
 // Ponowna kontrola CRC pakietu tuz przed wgraniem (pakiet mogl lezec na Pico kilka dni)
+bool pkgCrcPlik(const char* sc, uint32_t expCrc, uint32_t* ile);
 bool pkgCrcOk() {
   String exp = readFileStr(PKG_OK_PATH); exp.trim();
   if (!exp.length()) return false;
+  return pkgCrcPlik(PKG_PATH, strtoul(exp.c_str(), nullptr, 16), nullptr);
+}
+// CRC pakietu w postaci jawnej (wpis CFGP jako CFG, konfiguracja odszyfrowana w locie); ile = liczba bajtow pliku
+bool pkgCrcPlik(const char* sc, uint32_t expCrc, uint32_t* ile) {
   static uint8_t vb[1024];
-  File f = LittleFS.open(PKG_PATH, "r"); if (!f) return false;
-  uint32_t crc = 0xFFFFFFFF; size_t n;
-  while ((n = f.read(vb, sizeof(vb))) > 0) { crc = crc32Calc(crc, vb, n); core1Beat = millis(); }
-  f.close();
-  return (~crc) == strtoul(exp.c_str(), nullptr, 16);
+  if (ile) *ile = 0;
+  File f = fsP(sc).open(sc, "r"); if (!f) return false;
+  uint32_t rozm = f.size();
+  // naglowek + tabela: wpis CFGP liczony jako CFG (postac jawna); dane konfiguracji odszyfrowane w locie
+  uint32_t cp = 0, cl = 0; uint8_t k[32]; bool szyfr = false;
+  size_t hl = 0; PkgHdr h;
+  if (f.read((uint8_t*)&h, sizeof(h)) == sizeof(h) && !memcmp(h.magic, "MTPK", 4) && h.count <= 8) {
+    memcpy(vb, &h, sizeof(h)); hl = sizeof(h);
+    for (int i = 0; i < h.count; i++) {
+      PkgEnt e; if (f.read((uint8_t*)&e, sizeof(e)) != sizeof(e)) break;
+      if (e.offset == CFGP_OFFSET) { szyfr = true; cp = e.dataPos; cl = e.csize; e.offset = CFG_OFFSET; }
+      memcpy(vb + hl, &e, sizeof(e)); hl += sizeof(e);
+    }
+  }
+  if (szyfr && !(cfg.pkgKlucz.length() == 64 && hexBytes(cfg.pkgKlucz, k, 32))) { f.close(); return false; }
+  uint32_t crc = crc32Calc(0xFFFFFFFF, vb, hl), pos = hl; size_t n;
+  f.seek(hl);
+  while ((n = f.read(vb, sizeof(vb))) > 0) {
+    if (szyfr && pos < cp + cl && pos + n > cp) {
+      uint32_t a = pos > cp ? pos : cp, z = (pos + n < cp + cl) ? pos + n : cp + cl;
+      cfgpStrumien(k, expCrc, rozm, a - cp, vb + (a - pos), z - a);
+    }
+    crc = crc32Calc(crc, vb, n); pos += n; core1Beat = millis();
+    if (get_core_num() == 0) rp2040.wdt_reset();
+  }
+  f.close(); memset(k, 0, 32);
+  if (ile) *ile = pos;
+  return (~crc) == expCrc;
 }
 // ---- Wersje (od 0.29): wgrywanie tylko tej samej albo nowszej wersji; starsza tylko z wlaczonym downgrade (24 h, jednorazowo).
 // Porownanie liczbowe kolejnych czesci: 2.8.3.f99f888 -> 2, 8, 3 (skrot commita pomijany); 0.29 < 0.30 < 1.0.
@@ -1767,7 +1974,7 @@ static void plytkaZapisz() {
   o.printf("env=%s\ndev=%s\nhw=%d\n", plEnv.c_str(), plDev.c_str(), plHwZ); o.close();
 }
 String plytkaTxt() {
-  String p = LittleFS.exists(PKG_OK_PATH) ? celZPakietu() : String("");
+  String p = fsP(PKG_OK_PATH).exists(PKG_OK_PATH) ? celZPakietu() : String("");
   return String("kontrola ") + (cfg.plytka ? "wlaczona" : "WYLACZONA") + "; wezel zglasza " +
          (nodeEnv[0] ? String(nodeEnv) : plEnv.length() ? plEnv + " (zapamietane)" : String("? (brak danych)")) +
          (nodeHw >= 0 ? ", model " + String((int)nodeHw) : String("")) + "; pakiet na Pico: " + (p.length() ? p : String("brak firmware"));
@@ -1792,7 +1999,7 @@ bool plytkaZgoda(const String& c0, String& odp) {   // strona, skrypt, LoRa
   bool zly = !c.length() || c.length() > 46;
   for (char z : c) if (!isalnum(z) && z != '-' && z != '_' && z != '.') zly = true;
   if (zly) { odp = "nazwa firmware: litery, cyfry, - _ . (np. heltec-v4)"; return false; }
-  String p = LittleFS.exists(PKG_OK_PATH) ? celZPakietu() : String("");
+  String p = fsP(PKG_OK_PATH).exists(PKG_OK_PATH) ? celZPakietu() : String("");
   if (p.length() && p != c) { odp = "pakiet na Pico jest dla " + p + " - podaj dokladnie te nazwe"; return false; }
   strlcpy(plZgoda, c.c_str(), sizeof(plZgoda)); plZgodaMs = millis() | 1;
   logf("[PICO] Kontrola plytki: zgoda na jedno wgranie %s (1 h)\n", c.c_str());
@@ -1837,30 +2044,135 @@ bool plytkaOk(const String& cel, String& err, int pHwPodany = -2, bool przedOdbi
 // Usuniecie pakietu firmware z Pico (strona, skrypt --usun-pakiet, LoRa USUN_PAKIET:TAK) - zwalnia miejsce na logi.
 // Domyslnie pakiet zostaje jako awaryjne firmware do ponownego wgrania.
 bool pakietUsun(String& odp) {
+  pklZmiana();
+  if (metaInt(1, "pewny=")) { odp = "pakiet jest oznaczony jako pewny - najpierw zdejmij oznaczenie"; return false; }
   if (fwState == 1 || upActive) { odp = "trwa wgrywanie albo odbior pakietu"; return false; }
   if (LittleFS.exists(ETAP_PATH)) { odp = "przerwane wgrywanie - pakiet potrzebny do dokonczenia"; return false; }
-  if (!LittleFS.exists(PKG_PATH)) { odp = "na Pico nie ma pakietu"; return false; }
-  File f = LittleFS.open(PKG_PATH, "r"); uint32_t kb = f ? f.size() / 1024 : 0; if (f) f.close();
+  if (!fsP(PKG_PATH).exists(PKG_PATH)) { odp = "na Pico nie ma pakietu"; return false; }
+  File f = fsP(PKG_PATH).open(PKG_PATH, "r"); uint32_t kb = f ? f.size() / 1024 : 0; if (f) f.close();
   String opis = infoLine(readFileStr(PKG_INFO_PATH), "firmware:");
-  LittleFS.remove(PKG_OK_PATH); LittleFS.remove(PKG_PATH); LittleFS.remove(PKG_INFO_PATH);
+  pkgUsunWszedzie();
+  if (slot2Jest()) slotyZamien();                     // drugi pakiet (od 0.65) staje sie pierwszym
   loadPkgMode();
   fwState = 0; fwPct = 0; strcpy(fwMsg, "brak");      // wynik ostatniego flashowania dotyczyl usunietego pakietu
   odp = "usuniety pakiet (" + String(kb) + " KB" + (opis.length() ? ", " + opis : String("")) + ") - wiecej miejsca na logi wezla";
   logf("[PICO] Pakiet firmware %s\n", odp.c_str());
   return true;
 }
+// ---- Lista pakietow i operacje na nich (od 0.65; strona, skrypt --pakiety/--z-pakietu/--oznacz-pewny, LoRa) ----
+// Kolejnosc: 1 = ostatnio przyjety, 2 = starszy. kt: "1", "2", "ostatni", "pewny".
+static int pkgKolejnosc(int o[2]) {
+  bool j1 = fsP(PKG_PATH).exists(PKG_PATH), j2 = slot2Jest();
+  if (j1 && j2) { bool p = metaInt(1, "nr=") >= metaInt(2, "nr="); o[0] = p ? 1 : 2; o[1] = p ? 2 : 1; return 2; }
+  if (j1) { o[0] = 1; return 1; }
+  if (j2) { o[0] = 2; return 1; }
+  return 0;
+}
+static int pkgSlotZ(const String& kt) {
+  int o[2], n = pkgKolejnosc(o);
+  if (kt == "ostatni" || kt == "1") return n >= 1 ? o[0] : 0;
+  if (kt == "2") return n >= 2 ? o[1] : 0;
+  if (kt == "pewny") { for (int i = 0; i < n; i++) if (metaInt(o[i], "pewny=")) return o[i]; }
+  return 0;
+}
+static String slotPlik(int s, int i) {                  // i: 0 pakiet, 1 znacznik OK, 2 opis
+  const char* a[3] = { PKG_PATH, PKG_OK_PATH, PKG_INFO_PATH };
+  if (s == 1) { if (i == 2) return readFileStr(PKG_INFO_PATH); return fsP(a[i]).exists(a[i]) ? "1" : ""; }
+  if (i == 2) { File f = XfFS.open(S2P[2], "r"); String t = f ? f.readString() : String(""); if (f) f.close(); return t; }
+  return XfFS.exists(S2P[i]) ? "1" : "";
+}
+static bool slotPelny(const String& info) {            // pelna instalacja z OTA i konfiguracja
+  return infoLine(info, "tryb:").indexOf("pelna") >= 0 && infoLine(info, "ota:").length() && infoLine(info, "konfiguracja:").length();
+}
+static bool pklSwiezy = false;                       // strona po zmianie stanu albo klik "odswiez": lista na pewno z ukladu
+String pakietLista(bool krotka) {                       // wiersze: nr|pewny|wgrany|flagi(P pelny,O ota,C konf.,A aktualizacja,T tylko OTA)|opis
+  static String ost[2]; static uint32_t gen[2] = {0, 0}, ms[2] = {0, 0};   // od 0.79: lista z pamieci, dopoki pakiety sie nie zmienily (odczyt z ukladu trwa)
+  int k = krotka ? 1 : 0;
+  if (fwState == 1 || upActive) return ost[k];          // odbior, CRC, wgrywanie, konfiguracja (z kazdego flasha) - tylko lista z pamieci
+  if (gen[k] == pklGen && millis() - ms[k] < 600000UL && !pklSwiezy) return ost[k];
+  pklSwiezy = false; gen[k] = pklGen; ms[k] = millis();
+  String& w = ost[k]; w = "";
+  int o[2], n = pkgKolejnosc(o);
+  for (int i = 0; i < n; i++) {
+    int s = o[i]; String info = slotPlik(s, 2), fw = infoLine(info, "firmware:"), tr = infoLine(info, "tryb:"), ut = infoLine(info, "pakiet utworzony:");
+    int c = fw.indexOf(", plik"); if (c > 0) fw = fw.substring(0, c);
+    File f = (s == 1 ? fsP(PKG_PATH) : XfFS).open(s == 1 ? PKG_PATH : S2P[0], "r"); uint32_t kb = f ? f.size() / 1024 : 0; if (f) f.close();
+    bool pew = metaInt(s, "pewny="), wgr = metaInt(s, "wgrany=");
+    if (krotka) { String v = fw.length() > 10 ? fw.substring(10) : String("?"); int sp = v.indexOf(' '); if (sp > 0) v = v.substring(0, sp);
+      w += String(w.length() ? "; " : "") + (i + 1) + ") " + v + (tr.indexOf("pelna") >= 0 ? " pelny" : "") + (pew ? " PEWNY" : "") + (wgr ? " wgrany" : ""); continue; }
+    String op = String(i == 0 ? "ostatni" : "starszy") + (pew ? ", PEWNY" : "") + " - " + (fw.length() > 10 ? fw.substring(10) : String("bez firmware")) +
+                (tr.length() > 6 ? ", " + tr.substring(6) : String("")) + (ut.length() > 18 ? ", utworzony " + ut.substring(18) : String("")) +
+                ", " + kb + " KB" + (wgr ? ", wgrany OK" : "") + (slotPlik(s, 1).length() ? "" : ", NIEKOMPLETNY") +
+                (s == 1 && !pkgNaXf ? ", flash wewnetrzny" : "");
+    String fl = String(slotPelny(info) ? "P" : "") + (infoLine(info, "ota:").length() ? "O" : "") + (infoLine(info, "konfiguracja:").length() ? "C" : "") +
+                (tr.indexOf("aktualizacja") >= 0 ? "A" : "") + (tr.indexOf("tylko OTA") >= 0 ? "T" : "") + (infoLine(info, "podzial:").length() ? "U" : "");
+    w += String(i + 1) + "|" + (pew ? "1" : "0") + "|" + (wgr ? "1" : "0") + "|" + fl + "|" + op + "\n";
+  }
+  return w;
+}
+// Wynik: 0 OK, 1 odmowa, 2 potrzebne potwierdzenie (oznaczenie pakietu, ktory nie byl wgrany w calosci)
+int pakietAkcjaK(const String& kt, const String& co, bool wymus, String& odp) {
+  if (fwState == 1 || upActive) { odp = "trwa wgrywanie albo odbior pakietu"; return 1; }
+  int s = pkgSlotZ(kt);
+  if (!s) { odp = kt == "pewny" ? "zaden pakiet nie jest oznaczony jako pewny" : "nie ma takiego pakietu (lista: --pakiety)"; return 1; }
+  if (co == "usun") {
+    if (metaInt(s, "pewny=")) { odp = "pakiet jest oznaczony jako pewny - najpierw zdejmij oznaczenie"; return 1; }
+    if (s == 2) { String fw = infoLine(slotPlik(2, 2), "firmware:"); int c = fw.indexOf(", plik"); if (c > 0) fw = fw.substring(0, c);
+      slot2Usun(); odp = "pakiet usuniety (" + fw + ")"; logf("[PICO] %s\n", odp.c_str()); return 0; }
+    return pakietUsun(odp) ? 0 : 1;
+  }
+  if (s == 2 && !slotyZamien()) { odp = "nie mozna przelaczyc pakietu (zewnetrzny flash)"; return 1; }
+  String info = readFileStr(PKG_INFO_PATH);
+  if (co == "pewny" || co == "odznacz") {
+    if (co == "odznacz" && !metaInt(1, "pewny=")) { odp = "pakiet " + kt + " nie byl oznaczony jako pewny"; return 1; }
+    if (co == "pewny") {
+      if (!pkgNaXf) { odp = "pakiet pewny tylko na zewnetrznym flashu"; return 1; }
+      if (!slotPelny(info)) { odp = "pewny moze byc tylko pelny pakiet (factory + OTA + konfiguracja)"; return 1; }
+      if (!metaInt(1, "wgrany=")) {
+        String v = fwVersionFromPkg(), nw = nodeFw[0] ? String(nodeFw) : cfg.fwOst, err;
+        if (!wymus) { odp = "ten pakiet nie byl wgrany w calosci z Pico"; return 2; }
+        if (v != nw) { odp = "wersja na wezle (" + (nw.length() ? nw : String("nieznana")) + ") inna niz w pakiecie (" + v + ")"; return 1; }
+        String cel = celZPakietu(); if (cel.length() && !plytkaOk(cel, err)) { odp = err; return 1; }
+      }
+      if (slot2Jest() && metaInt(2, "pewny=")) metaZapisz(2, metaInt(2, "nr="), metaInt(2, "wgrany="), false);
+    }
+    metaZapisz(1, metaInt(1, "nr="), metaInt(1, "wgrany="), co == "pewny");
+    odp = co == "pewny" ? "pakiet oznaczony jako pewny (zostaje przy nowych pakietach)" : "zdjete oznaczenie pewny";
+    logf("[PICO] Pakiet %s: %s\n", fwVersionFromPkg().c_str(), odp.c_str()); return 0;
+  }
+  if (!fsP(PKG_OK_PATH).exists(PKG_OK_PATH)) { odp = "pakiet niekompletny lub niezweryfikowany"; return 1; }
+  if (!heltecMounted) { odp = "ESP32-S3 nie jest podlaczony"; return 1; }
+  if (co == "ota" && infoLine(info, "ota:").length() == 0) { odp = "w pakiecie nie ma OTA"; return 1; }
+  if (co == "update" && infoLine(info, "podzial:").length() == 0) { odp = "pakiet bez osobnego obrazu programu (utworz go skryptem 0.66+)"; return 1; }
+  if (co != "wgraj" && co != "ota" && co != "cfg" && co != "update") { odp = "nieznana operacja"; return 1; }
+  if (co == "update" || co == "ota") {                  // sam program / samo OTA: rozklad partycji wezla musi byc ten sam
+    String pp = infoLine(info, "partycje:"), pw; { File f = (xfStan == 1 ? XfFS : LittleFS).open(WEZEL_PART, "r"); if (f) { pw = f.readString(); f.close(); } } pw.trim();
+    if (pp.length() && pw.length() && pp != pw) { odp = "rozklad partycji w pakiecie inny niz na wezle - potrzebna pelna instalacja"; return 1; }
+    if (pp.length() && !pw.length()) logText("[PICO] Rozklad partycji na wezle nieznany (brak pelnej instalacji z Pico 0.66+) - bez kontroli\n");
+  }
+  { char t[24]; nowStr(t, sizeof(t)); strncpy(opTime, t, sizeof(opTime) - 1); }
+  flTylkoOta = co == "ota"; flTylkoApp = co == "update";
+  odp = String(co == "cfg" ? "wysylanie ustawien z pakietu " : co == "ota" ? "wgrywanie samego OTA z pakietu " : co == "update" ? "aktualizacja programu z pakietu " : "wgrywanie calego pakietu ") +
+        fwVersionFromPkg() + " uruchomione";
+  logf("[PICO] %s\n", odp.c_str());                  // przed startem rdzenia 1 (kolejnosc wpisow)
+  fwState = 1; fwPct = 0; strcpy(fwMsg, "zlecone");
+  reqCmd = co == "cfg" ? 7 : 6;
+  return 0;
+}
+bool pakietAkcja(const String& kt, const String& co, bool wymus, String& odp) { return pakietAkcjaK(kt, co, wymus, odp) == 0; }
+void pkgOstatniNa1() { if (!upActive && fwState != 1 && pkgSlotZ("ostatni") == 2) slotyZamien(); }   // przyciski bez wyboru = ostatni pakiet
 
 bool flashPackage() {
   fwState = 1; flWBoot = false;
   fwSet(0, "Kontrola pakietu (CRC)");
   if (brActive) return flashFail("port wezla 4403 zajety - rozlacz klienta albo PORT_WEZLA:0");
   if (!pkgCrcOk()) {
-    LittleFS.remove(PKG_OK_PATH);
+    fsP(PKG_OK_PATH).remove(PKG_OK_PATH);
     logText("[PICO] Pakiet USZKODZONY w pamieci Pico (CRC niezgodne) - wezel nietkniety\n");
     queueLora("PICO: BLAD - pakiet uszkodzony w pamieci Pico, wezel nietkniety. Pobierz/wyslij ponownie", 0);
     return flashFail("pakiet uszkodzony w pamieci Pico (CRC) - wyslij/pobierz ponownie");
   }
-  {
+  if (!flTylkoOta) {                                    // samo OTA: firmware wezla bez zmian - bez kontroli wersji
     String nowa = fwVersionFromPkg(), err;
     if (((nowa != "?" && !nodeFw[0]) || !nodeEnv[0]) && heltecMounted) apiProbe();      // wersja dzialajaca na wezle (API)
     String obecna = nodeFw;
@@ -1884,7 +2196,7 @@ bool flashPackage() {
   }
   fwSet(0, "Start flashowania");
 
-  File f = LittleFS.open(PKG_PATH, "r");
+  File f = fsP(PKG_PATH).open(PKG_PATH, "r");
   if (!f) return flashFail("brak pakietu na Pico");
 
   PkgHdr h;
@@ -1895,11 +2207,14 @@ bool flashPackage() {
     if (f.read((uint8_t*)&e[i], sizeof(PkgEnt)) != sizeof(PkgEnt)) { f.close(); return flashFail("uszkodzony pakiet"); }
 
   uint32_t totalC = 0;
-  int cfgIdx = -1, nFlash = 0;
+  int cfgIdx = -1, nFlash = 0; bool maOta = false;
   for (int i = 0; i < h.count; i++) {
     e[i].name[31] = 0;
     if (e[i].offset == INFO_OFFSET) continue;
-    if (e[i].offset == CFG_OFFSET || e[i].offset == CFGX_OFFSET) { cfgIdx = i; logf("[FLASH] Konfiguracja%s: %lu B\n", e[i].offset == CFGX_OFFSET ? " (zaszyfrowana)" : "", (unsigned long)e[i].size); continue; }
+    if (!strcmp(e[i].name, "ota")) maOta = true;
+    if (flTylkoOta && strcmp(e[i].name, "ota")) { e[i].offset = INFO_OFFSET; continue; }   // pomijany (tez konfiguracja)
+    if (flTylkoApp && strcmp(e[i].name, "app") && strcmp(e[i].name, "otadata-czysc")) { e[i].offset = INFO_OFFSET; continue; }
+    if (e[i].offset == CFG_OFFSET || e[i].offset == CFGX_OFFSET || e[i].offset == CFGP_OFFSET) { cfgIdx = i; logf("[FLASH] Konfiguracja%s: %lu B\n", e[i].offset == CFGX_OFFSET ? " (zaszyfrowana)" : "", (unsigned long)e[i].size); continue; }
     logf("[FLASH] Obraz %d: %s @0x%06lX, %lu B (skompresowany %lu B)\n", i + 1, e[i].name,
          (unsigned long)e[i].offset, (unsigned long)e[i].size, (unsigned long)e[i].csize);
     totalC += e[i].csize;
@@ -1907,6 +2222,14 @@ bool flashPackage() {
   }
 
   if (cdcIdx == 0xFF) { f.close(); return flashFail("brak ESP32-S3 na USB"); }
+  if (flTylkoApp) {
+    if (!nFlash) { f.close(); return flashFail("w pakiecie nie ma osobnego obrazu programu"); }
+    h.eraseEnd = 0; logText("[FLASH] Tryb: aktualizacja z pakietu - sam program (bez kasowania, ustawienia zostaja)\n");
+  }
+  if (flTylkoOta) {
+    if (!nFlash) { f.close(); return flashFail("w pakiecie nie ma obrazu OTA"); }
+    h.eraseEnd = 0; logText("[FLASH] Tryb: tylko OTA z pakietu (bez kasowania, firmware i ustawienia bez zmian)\n");
+  }
 
   if (nFlash == 0) {                                     // sama konfiguracja, bez flashowania
     bool ok = cfgIdx >= 0 && sendConfigAny(f, e[cfgIdx], false);
@@ -1919,7 +2242,7 @@ bool flashPackage() {
     return true;
   }
 
-  etapZapisz(1, etapProba);                             // od teraz wezel moze zostac bez programu - ponowimy po restarcie Pico
+  if (!flTylkoOta) etapZapisz(1, etapProba);           // od teraz wezel moze zostac bez programu - ponowimy po restarcie Pico
   fwSet(1, "Wejscie w bootloader"); flWBoot = true;
   crumb(CR_FLASH);
   if (!espEnterAndSync()) { f.close(); return flashFail("bootloader nie odpowiada"); }
@@ -1950,7 +2273,7 @@ bool flashPackage() {
   static uint8_t pay[16 + ESP_BLOCK];
   uint32_t sentC = 0;
   for (int i = 0; i < h.count; i++) {
-    if (e[i].offset >= CFGX_OFFSET) continue;         // konfiguracja / opis - nie do flasha
+    if (e[i].offset >= CFGP_OFFSET) continue;         // konfiguracja / opis - nie do flasha
     uint32_t eraseBlocks = (e[i].size + ESP_BLOCK - 1) / ESP_BLOCK;
     uint32_t numBlocks   = (e[i].csize + ESP_BLOCK - 1) / ESP_BLOCK;
     put32(p, eraseBlocks * ESP_BLOCK); put32(p + 4, numBlocks); put32(p + 8, ESP_BLOCK);
@@ -2001,7 +2324,7 @@ bool flashPackage() {
     logf("[FLASH] MD5 OK (%s)\n", got);
   }
   if (cfgIdx >= 0) etapZapisz(2, 0);                    // obrazy OK; gdyby Pico padlo przy starcie wezla - konfiguracja po restarcie
-  else { LittleFS.remove(ETAP_PATH); logText("[FLASH] Dziennik: etap 1 potwierdzony - obrazy zweryfikowane, koniec\n"); }
+  else if (!flTylkoOta) { LittleFS.remove(ETAP_PATH); logText("[FLASH] Dziennik: etap 1 potwierdzony - obrazy zweryfikowane, koniec\n"); }
   fwSet(cfgIdx >= 0 ? 89 : 98, "Restart do nowego firmware (RTS)");
   runSeqBlocking(SEQ_RESET, 2);
   fwSet(cfgIdx >= 0 ? 90 : 99, "Czekam na start wezla");
@@ -2014,12 +2337,12 @@ bool flashPackage() {
     if (h.eraseEnd == 0)
     {
       String info = readFileStr(PKG_INFO_PATH), o = infoLine(info, "ota:");
-      String co = infoLine(info, "tryb:").indexOf("tylko OTA") >= 0
+      String co = flTylkoOta || infoLine(info, "tryb:").indexOf("tylko OTA") >= 0
                   ? String("PICO: OTA ") + (o.length() > 5 ? o.substring(5, o.indexOf(' ', 5) > 0 ? o.indexOf(' ', 5) : o.length()) : String("?")) + " wgrane"
-                  : String("PICO: aktualizacja FW ") + fwVersionFromPkg();
+                  : String("PICO: aktualizacja FW ") + fwVersionFromPkg() + (flTylkoApp ? " (sam program)" : "");
       queueLoraReport(co + (up ? " OK" : ", brak logow wezla"), LORA_REPORT_UPD_MS);
     }
-    { String v = fwVersionFromPkg(); if (wersjaPoprawna(v)) cfg.fwOst = v; cfg.wezelOk = true; saveSettings(); }   // wezel zarejestrowany (udane wgranie)
+    { String v = fwVersionFromPkg(); if (!flTylkoOta && wersjaPoprawna(v)) cfg.fwOst = v; cfg.wezelOk = true; saveSettings(); }   // wezel zarejestrowany (udane wgranie)
     fwSet(100, "ZAKONCZONE POMYSLNIE");
     fwState = 2;
     return true;
@@ -2045,6 +2368,7 @@ bool flashPackage() {
   noteNodeInfo(true, ok, h.eraseEnd > 0);
   queueLoraReport(String("PICO: FW ") + fwVersionFromPkg() + (ok ? " + konfiguracja OK" : " OK, BLAD konfiguracji"), LORA_REPORT_CFG_MS);
   if (!ok) return false;
+  if (h.eraseEnd > 0 && maOta) pkgWgranyFlag = true;   // pelny pakiet wgrany - mozna go oznaczyc jako pewny
   fwSet(100, "ZAKONCZONE POMYSLNIE (firmware + konfiguracja)");
   fwState = 2;
   return true;
@@ -2129,9 +2453,9 @@ fetch('/hello').then(r=>r.text()).then(t=>{ const n=(t.match(/nazwa=([a-z0-9-]+)
 </body></html>)HTML";
 const char PAGE[] PROGMEM = R"HTML(<!DOCTYPE html><html><head><meta charset="utf-8">
 <title>Pico2W flasher</title></head>
-<body style="font-family:sans-serif;background:#111;color:#eee;margin:15px">
+<body style="font-family:sans-serif;background:#111;color:#eee;margin:15px;zoom:0.9">
 <h3>Pico 2 W - host USB / flasher ESP32-S3 <span id="ver" style="font-weight:normal;font-size:13px;color:#888"></span></h3>
-<div id="st" style="white-space:pre-line;font-size:13px;line-height:1.45">...</div>
+<div id="st" style="white-space:pre-line;font-size:13px;line-height:1.45;min-height:5.8em">wczytywanie stanu Pico...</div>
 <div style="position:fixed;bottom:4px;right:10px;font-size:11px;color:#777;z-index:8">Pomyslodawca projektu: Rafal Cichosz (rpc)</div>
 <div id="prog" style="display:none;position:fixed;bottom:24px;right:10px;min-width:260px;max-width:420px;background:#223;
  border:2px solid #58f;padding:8px 12px;font-weight:bold;z-index:9;box-shadow:0 0 8px #000">
@@ -2143,6 +2467,7 @@ const char PAGE[] PROGMEM = R"HTML(<!DOCTYPE html><html><head><meta charset="utf
 <div id="busy" style="display:none;background:#a60;color:#fff;padding:8px;margin:8px 0;font-weight:bold">
 TRWA ODBIOR PAKIETU FIRMWARE - strona nie odpytuje Pico, zeby nie przeszkadzac. Sprawdzi stan sama po szacowanym czasie odbioru: <span id="eta"></span>
 <button onclick="tick()" style="margin-left:15px;padding:4px 12px">Sprawdz stan teraz</button></div>
+<div id="flb" style="display:none;background:#a60;color:#fff;padding:8px;margin:8px 0;font-weight:bold">TRWA WGRYWANIE DO WEZLA - lista pakietow i jej przyciski wstrzymane do konca (postep w zdarzeniach Pico i w wierszu FLASH)</div>
 <div id="zmien" style="display:none;position:fixed;inset:0;background:#000d;z-index:21">
  <div style="max-width:360px;margin:10vh auto;background:#223;padding:20px;border:2px solid #f80">
   <b>Ustaw nowe hasla</b><p style="color:#aaa;font-size:12px">Domyslne lub za krotkie hasla - flashowanie i pobieranie sa zablokowane. Kazde haslo min. 12 znakow, inne niz domyslne.</p>
@@ -2162,7 +2487,7 @@ TRWA ODBIOR PAKIETU FIRMWARE - strona nie odpytuje Pico, zeby nie przeszkadzac. 
 <style>#setp td:not(:first-child),#setp td:not(:first-child) select,#setp td:not(:first-child) input,#setp td:not(:first-child) label,#setp span{font-size:13px}#setp td{padding:3px 6px;vertical-align:middle}#setp td:first-child{white-space:nowrap;width:1%}#setp input:not([type=radio]):not([type=number]):not([type=checkbox]),#setp select{min-width:220px}#setp input.ip:not([type=radio]):not([type=number]){min-width:0;width:125px}#setp td.ipw{white-space:nowrap}#setp select{max-width:560px}#setp td{overflow-wrap:anywhere}#setp details.sek{border-top:1px solid #444;margin:6px 0;padding-top:4px}#setp summary{cursor:pointer;font-weight:bold;padding:4px 0;color:#9cf}#setp .pod{color:#aaa;font-weight:bold;margin:6px 0 0 6px}#mbt td{padding:2px 3px;overflow-wrap:normal;white-space:nowrap}#setp td:first-child{width:250px}#mbt td:first-child{width:auto}</style>
 <div id="setp" style="display:none;background:#222;padding:10px;margin:8px 0;max-width:1100px">
  <span style="color:#aaa">(puste pole hasla = bez zmian; zmiana sieci, hasel AP/STA albo Ethernetu = restart Pico po zapisie)</span>
- <details open class="sek"><summary>Dostep i hasla</summary>
+ <details class="sek"><summary>Dostep i hasla</summary>
  <table>
  <tr><td>Haslo do strony (token)</td><td><input id="sTok" type="password" maxlength="63"> <span style="color:#aaa">(logowanie do strony i skryptu; min. 12 znakow; haslo nie jest wysylane siecia)</span></td></tr>
  <tr><td>Haslo do strony - powtorz</td><td><input id="sTok2" type="password" maxlength="63"></td></tr>
@@ -2171,7 +2496,7 @@ TRWA ODBIOR PAKIETU FIRMWARE - strona nie odpytuje Pico, zeby nie przeszkadzac. 
  <tr><td>Dozwolone IP (STA)</td><td><input id="sIpA" placeholder="np. 192.168.1.98,192.168.1.* (puste = wszystkie)" style="width:260px"> <span style="color:#aaa">(tylko w trybie STA; w trybie AP dostep zawsze)</span></td></tr>
  </table>
  </details>
- <details open class="sek"><summary>Siec (Wi-Fi, Ethernet)</summary>
+ <details class="sek"><summary>Siec (Wi-Fi, Ethernet)</summary>
  <table>
  <tr><td>Tryb sieci</td><td><select id="sNet" onchange="ustWidok()"><option value="wifi">Wi-Fi (AP albo STA)</option><option value="eth">Ethernet (Wi-Fi wylaczone; bez modulu - Wi-Fi awaryjnie)</option><option value="oba">oba - Wi-Fi i Ethernet (pseudo-router: bez NAT, tylko przekazniki MQTT/porty/NTP/UDP)</option><option value="brak">brak - Wi-Fi wylaczone (tylko LoRa)</option></select></td></tr>
  </table>
@@ -2195,6 +2520,8 @@ TRWA ODBIOR PAKIETU FIRMWARE - strona nie odpytuje Pico, zeby nie przeszkadzac. 
    brama <input id="sEgw" class="ip"> DNS <input id="sEdn" class="ip" placeholder="= brama"></td></tr>
  </table>
  </div>
+ <table><tr><td>Sprawdzanie internetu</td><td><input id="sNt" maxlength="63" placeholder="np. google.com (puste = wylaczone)" style="width:200px">
+   <span style="color:#aaa">(tylko po bledzie MQTT, maila albo pobierania: nie odpowiada = brak internetu, uslugi czekaja na jego powrot)</span></td></tr></table>
  </details>
  <details class="sek"><summary>LoRa: kanal komend i komendy</summary>
  <table>
@@ -2206,10 +2533,24 @@ TRWA ODBIOR PAKIETU FIRMWARE - strona nie odpytuje Pico, zeby nie przeszkadzac. 
  <tr><td>Komenda: staly AP wlacz</td><td><input id="c2" maxlength="20"></td></tr>
  <tr><td>Komenda: staly AP wylacz</td><td><input id="c3" maxlength="20"></td></tr>
  <tr><td>Komenda: temperatura</td><td><input id="c4" maxlength="20"></td></tr>
+ <tr><td>Adres LoRa tego Pico</td><td><input id="sAdr" maxlength="24" placeholder="puste = nazwa Pico" style="width:160px"> <span style="color:#aaa">(puste = 4 ostatnie znaki numeru wezla, np. 9a48; HELP podaje adres kazdego Pico)</span></td></tr>
+ <tr><td>Kilka Pico na kanale</td><td><select id="sAdw"><option value="0">nie - jedno Pico, komendy bez adresu</option><option value="1">tak - komendy zmieniajace cos tylko z adresem: @9a48 KOMENDA</option></select></td></tr>
  <tr><td>Adres pliku mtnod.txt</td><td><input id="sUrl" placeholder="https:&#47;&#47;serwer/komin/mtnod.txt (puste = brak)" style="width:260px"></td></tr>
  </table>
- <p style="color:#aaa;font-size:12px">Komendy wysyla sie jako wiadomosc tekstowa na kanale komend (wielkosc liter bez znaczenia; 3-20 znakow, bez spacji, kazda inna).
- Domyslne: WLACZ_PICO, USPIJ_PICO, WLACZ_TRYB_AP, WYLACZ_TRYB_AP, TEMP_PICO. Pico odpowiada na kanale krotka wiadomoscia.</p>
+ <p style="color:#aaa;font-size:12px">Komendy wysyla sie jako wiadomosc tekstowa na kanale komend (wielkosc liter bez znaczenia). Nazwy piec powyzszych mozna zmienic (3-20 znakow, bez spacji, kazda inna);
+ domyslne: WLACZ_PICO, USPIJ_PICO, WLACZ_TRYB_AP, WYLACZ_TRYB_AP, TEMP_PICO. Pozostale komendy maja stale nazwy. Pico odpowiada krotka wiadomoscia; HELP przez LoRa zwraca te liste.</p>
+ <details style="margin:0 0 6px 6px"><summary style="color:#aaa;font-weight:normal;font-size:12px">Nazwy komend krytycznych (puste = domyslna)</summary>
+ <table id="krtT"></table>
+ <p style="color:#aaa;font-size:12px;margin:2px 0 0 6px">Zmieniona nazwa: domyslna przestaje dzialac, a HELP pokazuje w jej miejscu "?". Nazwa: 3-20 znakow, litery A-Z, cyfry i _. Parametry (np. :FULL, :TAK) bez zmian.</p>
+ </details>
+ <details style="margin:0 0 6px 6px"><summary style="color:#aaa;font-weight:normal;font-size:12px">Wszystkie komendy LoRa (sciaga)</summary>
+ <div style="color:#aaa;font-size:12px;line-height:1.5;margin:4px 0 0 10px">
+ <b>Kilka Pico:</b> HELP - odpowiadaja wszystkie, kazde z adresem; potem @adres KOMENDA (tylko to Pico), @* KOMENDA (wszystkie)<br>
+ <b>Informacje:</b> HELP, WERSJE, ZASOBY, TERMOSTAT, MODBUS, PAKIETY, SOL<br>
+ <b>Pakiety i wezel:</b> WGRAJ_PEWNY:FULL / :UPDATE / :KONFIG / :OTA, USUN_PAKIET:TAK, DOWNGRADE, INNA_PLYTKA:nazwa, PORT_WEZLA:2h / :0<br>
+ <b>Pico:</b> RESTART_PICO, USPIJ_POWMAN, STRONA:WL / :WYL, WYSLIJ_LOGI, POBIERZ_INTERNET:typ:PIASEK, AKTUALIZUJ_INTERNET<br>
+ <b>Ustawienia:</b> AP_SSID:, AP_PWD:, STA_SSID:, STA_PWD:, MODE_WIFI:, TRYB_SIECI:, IPW:, IPE:, ETH_SPI:, FILTR_NODE:, ADRES_URL:, BRAK_ODPOWIEDZI:, IP_DOZWOLONE:, HOP:
+ </div></details>
  </details>
  <details class="sek"><summary>Wezel: plytka, logi API, MQTT, reset</summary>
  <table>
@@ -2244,13 +2585,16 @@ TRWA ODBIOR PAKIETU FIRMWARE - strona nie odpytuje Pico, zeby nie przeszkadzac. 
  <tr><td>Logi mailem: login (adres nadawcy)</td><td><input id="sMl" maxlength="100" style="width:95%" placeholder="np. pico.komin@gmail.com - najlepiej osobna skrzynka"></td></tr>
  <tr><td>Logi mailem: haslo</td><td><input id="sMh" type="password" maxlength="100" style="width:95%" placeholder="haslo aplikacji skrzynki (puste = bez zmian)"></td></tr>
  <tr><td>Logi mailem: do kogo</td><td><input id="sMd" maxlength="150" style="width:95%" placeholder="adres odbiorcy (kilka po przecinku)"></td></tr>
- <tr><td>Logi mailem: komplet</td><td><select id="sMo"><option value="7">po restarcie wezla i co tydzien</option><option value="1">po restarcie wezla i codziennie</option><option value="0">tylko po restarcie wezla</option><option value="-1">automatycznie nic - tylko na zadanie</option></select> (log wezla jako ZIP idzie tez sam, gdy zbierze sie 1/3 miejsca na logi; na zadanie: przycisk, LoRa WYSLIJ_LOGI, skrypt --logi-mail)</td></tr>
+ <tr><td>Logi mailem: komplet</td><td><select id="sMo"><option value="7">po restarcie wezla i co tydzien</option><option value="1">po restarcie wezla i codziennie</option><option value="0">tylko po restarcie wezla</option><option value="-2">bez kompletow - tylko nowe logi (po 1/3 miejsca i przed rotacja, kazdy fragment raz)</option><option value="-1">automatycznie nic - tylko na zadanie</option></select> (log wezla jako ZIP idzie tez sam, gdy zbierze sie 1/3 miejsca na logi; na zadanie: przycisk, LoRa WYSLIJ_LOGI, skrypt --logi-mail)</td></tr>
  <tr><td>Mail: alarm logowania</td><td><select id="sMa"><option value="1">tak - mail po blednym hasle albo dostepie spoza listy IP (z adresem IP)</option><option value="0">nie</option></select></td></tr>
  </table>
  </details>
  <details class="sek"><summary>Zasilanie, zasoby, POWMAN</summary>
  <table>
  <tr><td>Ostrzezenia zasobow przez LoRa</td><td><select id="sZl"><option value="1">tak - alarm (malo RAM, wyciek, przeciazenie, malo flasha) idzie na kanal komend</option><option value="0">nie - tylko wpis w zdarzeniach (stan: komenda ZASOBY)</option></select></td></tr>
+ <tr><td>Zewnetrzny flash (GP4-GP7)</td><td><select id="sZf"><option value="1">AUTO - uzywany, gdy wykryty i sprawny</option><option value="0">WYL - nieuzywany</option></select>
+   SPI <select id="sXs"><option value="4">4 MHz (dlugie przewody)</option><option value="10">10 MHz (dluzsze przewody)</option><option value="20">20 MHz (domyslnie)</option><option value="30">30 MHz (bardzo krotkie sciezki)</option></select>
+   <button onclick="act('Test zewnetrznego flasha? (przy bledzie Pico sformatuje uklad; wynik OK wlacza go)','/xftest')">Wykryj / test zew. flash</button><br><span id="xfSt" style="color:#aaa"></span></td></tr>
  <tr><td>Korekta napiecia (V)</td><td><input id="sVk" style="width:60px"> <span style="color:#aaa">(dodawana do pomiaru VSYS, -1.00 do 1.00; zmierz multimetrem)</span></td></tr>
  <tr><td>Prog niskiego napiecia (V)</td><td><input id="sVp" style="width:60px"> <span style="color:#aaa">(0 = wylaczony, np. 4.60 - ostrzezenie w zdarzeniach i LoRa)</span></td></tr>
  <tr><td>POWMAN pobudka</td><td><input id="sPmT" style="width:90px"> <span style="color:#aaa">(0 = bez timera, 12 = co 12 h, 6,18 = o godzinach, 30m = co 30 min, min. 5m)</span></td></tr>
@@ -2295,19 +2639,18 @@ TRWA ODBIOR PAKIETU FIRMWARE - strona nie odpytuje Pico, zeby nie przeszkadzac. 
 <button onclick="act('Zresetowac wezel ESP32-S3?','/hreset')" style="padding:6px 14px">Reset ESP32-S3 (RTS)</button>
 <button id="bRst" onclick="act('Wyslac impuls resetu na '+rstFiz+'? Uklad podlaczony do pinu zresetuje wezel (np. odetnie mu zasilanie na '+rstSek+' s).','/rst_test')" style="padding:6px 14px">Reset wezla</button>
 <button onclick="act('Przelaczyc ESP32-S3 w bootloader? Wezel przestanie dzialac do resetu.','/hboot')" style="padding:6px 14px">ESP32-S3 w bootloader</button>
-<button onclick="act('Uruchomic test bootloadera? Wezel na chwile przestanie dzialac.','/chiptest')" style="padding:6px 14px;background:#ff0">Test bootloadera</button>
-<button id="flBtn" onclick="flashBtn()" style="padding:6px 14px;background:#f80">Flashuj pakiet z Pico</button>
-<button onclick="act('Wyslac do wezla konfiguracje z pakietu zapisanego na Pico? Wezel sie zrestartuje.','/cfg_send')" style="padding:6px 14px;background:#c8f">Wgraj konfiguracje</button>
-</div>
-<div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0">
-<button onclick="act('Przelaczyc downgrade? Wlaczony pozwala RAZ wgrac starsza wersje (wezla albo Pico) przez 24 h; wlaczony - wylacza.','/downgrade')" style="padding:6px 14px;background:#655;color:#fff">Downgrade (24 h)</button>
-<button onclick="innaPlytka()" style="padding:6px 14px;background:#655;color:#fff">Inna plytka (1 h)</button>
 <button id="bPort" onclick="portWezla()" style="padding:6px 14px;background:#456;color:#fff">Port wezla 4403</button>
 <span id="apBtn"></span>
 <button id="apOff" onclick="act('Wylaczyc tymczasowy tryb AP i wrocic do trybu z ustawien? Jesli w ustawieniach jest STA, ta strona przestanie dzialac pod 192.168.4.1.','/ap_off')" style="padding:6px 14px;background:#c60;color:#fff;display:none">Koniec trybu AP (wroc do ustawien)</button>
-<button onclick="act('Usunac pakiet firmware z Pico? Zwolni miejsce na logi wezla, ale nie bedzie awaryjnego firmware do ponownego wgrania bez wysylania.','/pakiet_usun')" style="padding:6px 14px;background:#654;color:#fff">Usun firmware z flash</button>
+<button onclick="act('Uruchomic test bootloadera? Wezel na chwile przestanie dzialac.','/chiptest')" style="padding:6px 14px;background:#ff0">Test bootloadera</button>
 <button onclick="act('Zrestartowac Pico? Strona wroci po ok. 10 s.','/pico_reboot')" style="padding:6px 14px;background:#a33;color:#fff">Restart Pico</button>
 </div>
+<div style="border:1px solid #666;border-radius:5px;padding:6px 10px;margin:8px 0;max-width:1000px">
+<div id="pkl" style="min-height:2.6em"><b>Pakiety na Pico:</b> wczytywanie...</div>
+<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;padding-top:6px;border-top:1px solid #555">
+<button onclick="act('Przelaczyc downgrade? Wlaczony pozwala RAZ wgrac starsza wersje (wezla albo Pico) przez 24 h; wlaczony - wylacza.','/downgrade')" style="padding:6px 14px;background:#655;color:#fff">Downgrade (24 h)</button>
+<button onclick="innaPlytka()" style="padding:6px 14px;background:#655;color:#fff">Inna plytka (1 h)</button>
+</div></div>
 <div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0">
 <a id="dl1" href="#" style="padding:6px 14px;background:#0a0;color:#fff;text-decoration:none;border-radius:3px;font-size:13px;font-family:sans-serif">Pobierz log wezla (.txt)</a>
 <a id="dl5" href="#" style="padding:6px 14px;background:#2a6f6f;color:#fff;text-decoration:none;border-radius:3px;font-size:13px;font-family:sans-serif">Pobierz starty wezla (.txt)</a>
@@ -2531,26 +2874,50 @@ async function innaPlytka(){
   if(!t) return;
   try{ const r=await F('/plytka_zgoda?cel='+encodeURIComponent(t.trim()),{method:'POST'}); alert(await r.text()); }catch(e){ alert('Brak odpowiedzi Pico'); }
 }
+let pklT=0;
+async function pkl(sw){ if(flTrwa) return; pklT=Date.now(); try{ const r=await F('/pakiety'+(sw?'?swiezy=1':'')); if(r.status!=200) return; const t=(await r.text()).trim(), d=document.getElementById('pkl');
+  if(!t){ d.innerHTML='<b onclick="pkl(1)" style="cursor:pointer" title="odswiez">Pakiety na Pico:</b> brak'; return; }
+  const b=(n,co,txt,k)=>'<button onclick="pa('+n+',\''+co+'\')" style="padding:3px 9px;background:'+k+'">'+txt+'</button> ';
+  let h='<b onclick="pkl(1)" style="cursor:pointer" title="odswiez">Pakiety na Pico (odswiez):</b>';
+  for(const l of t.split('\n')){ const c=l.split('|'); if(c.length<5) continue; const n=c[0], f=c[3]; pkF[n]=f;
+    const wg=f.indexOf('P')>=0?'Pelna instalacja':f.indexOf('A')>=0?'Aktualizuj program':f.indexOf('T')>=0?'Wgraj OTA':f.indexOf('C')>=0&&f.length==1?'':'Wgraj pakiet';
+    h+='<div style="padding:5px 0;'+(n>1?'border-top:1px solid #555;':'')+'"><div style="font-size:13px;margin-bottom:4px">'+n+'. '+c[4].replace(/</g,'&lt;')+'</div>'+(wg?b(n,'wgraj',wg,'#f80'):'')+(f.indexOf('U')>=0?b(n,'update','Update (sam program)','#fa4'):'')+(f.indexOf('P')>=0&&f.indexOf('O')>=0?b(n,'ota','Tylko OTA','#fc6'):'')+
+       (f.indexOf('C')>=0?b(n,'cfg','Wgraj konfiguracje','#c8f'):'')+
+       (c[1]=='1'?b(n,'odznacz','Zdejmij pewny','#9c9'):f.indexOf('P')>=0&&c[4].indexOf('flash wewnetrzny')<0?b(n,'pewny','Oznacz jako pewny','#6c6'):'')+b(n,'usun','Usun','#c99')+'</div>'; }   // opis maly jak wiersz stanu, przyciski pod nim, linia miedzy pakietami
+  d.innerHTML=h; }catch(e){} }
+let pkF={};
+async function pa(n,co){
+  const f=pkF[n]||'';
+  const op={update:'Aktualizacja z pakietu '+n+' - sam program, bez kasowania?\nUstawienia, klucze i numer wezla zostaja. Trwa ok. 1 minuty.',wgraj:f.indexOf('P')>=0?'PELNA INSTALACJA z pakietu '+n+'?\nCaly flash wezla zostanie SKASOWANY, potem firmware i konfiguracja z pakietu. Trwa 3-5 minut.'
+      :f.indexOf('A')>=0?'Wgrac aktualizacje firmware (sam program) z pakietu '+n+'?\nUstawienia, klucze i numer wezla zostaja. Trwa ok. 1 minuty.':'Wgrac pakiet '+n+' do wezla?',ota:'Wgrac do wezla samo OTA z pakietu '+n+'?',cfg:'Wyslac do wezla ustawienia z pakietu '+n+'? Wezel sie zrestartuje.',
+    pewny:'Oznaczyc pakiet '+n+' jako pewny? Zostanie przy nowych pakietach.',odznacz:'Zdjac oznaczenie pewny z pakietu '+n+'?',
+    usun:'Usunac pakiet '+n+' z Pico?'+(f.indexOf('P')>=0?' Nie bedzie go do awaryjnego wgrania bez ponownego wysylania.':'')};
+  if(!confirm(op[co])) return;
+  const wg=['wgraj','update','ota','cfg'].indexOf(co)>=0;
+  if(wg) flBlok(true);                                  // najpierw blokada strony, potem zlecenie wgrywania
+  const u='/pakiet_akcja?kt='+n+'&co='+co;
+  let r=await F(u,{method:'POST',headers:{'X-Time':czas()}}); if(r.status==401){ if(wg) flBlok(false); pokazLogin(); return; }
+  let t=await r.text();
+  if(wg && r.status!=200) flBlok(false);
+  if(r.status==428 && confirm(t+'\n\nOznaczyc mimo to? Pico sprawdzi, czy wersja i plytka na wezle zgadzaja sie z pakietem.')){
+    r=await F(u+'&wymus=1',{method:'POST',headers:{'X-Time':czas()}}); t=await r.text(); }
+  alert(t); progHidden=false; if(!flTrwa) pkl(1);
+}
+let flTrwa=0;                                           // od 0.75: w trakcie wgrywania lista pakietow nie jest odswiezana, przyciski wstrzymane
+function flBlok(on){ flTrwa=on?Date.now()+8000:0; const d=document.getElementById('pkl'); d.style.pointerEvents=on?'none':''; d.style.opacity=on?'0.5':'';
+  document.getElementById('flb').style.display=on?'block':'none'; }
 async function act(pytanie, url){
   if(!confirm(pytanie)) return;
   try{
     const r=await F(url,{method:'POST',headers:{'X-Time':czas()}});
     if(r.status==401){ pokazLogin(); return; }
     alert(await r.text()); progHidden=false;
+    if(r.status==200 && url=='/pico_reboot'){ document.body.style.opacity='0.5'; setTimeout(()=>location.reload(),15000); }
   }catch(e){ alert('Brak odpowiedzi Pico'); }
 }
 async function togLog(){
   const on = document.getElementById('logBtn').textContent.indexOf('WYL')>=0 ? '1' : '0';
   const r = await F('/logcollect?on='+on,{method:'POST'}); alert(await r.text());
-}
-let pkgTryb='';
-function flashBtn(){
-  if (pkgTryb.indexOf('aktualizacja') >= 0)
-    act('WGRAC AKTUALIZACJE FIRMWARE (sam program)?\nUstawienia, klucze i numer wezla zostaja. Trwa ok. 1 minuty.','/fw_flash');
-  else if (pkgTryb.indexOf('pelna') >= 0)
-    act('PELNA INSTALACJA FIRMWARE?\nCaly flash wezla zostanie SKASOWANY, potem firmware i konfiguracja z pakietu. Trwa 3-5 minut.','/fw_flash');
-  else
-    act('Wgrac pakiet z Pico (tryb: ' + (pkgTryb || 'nieznany') + ')?','/fw_flash');
 }
 let setOn=false, rstFiz='GP22 (pin 29)', rstSek=5;
 async function rstLabel(){ try{
@@ -2572,12 +2939,12 @@ async function togSet(){
   document.getElementById('sOdp').value=v.brak_odp||'0'; document.getElementById('sHop').value=v.hop||'3'; document.getElementById('sStr').value=v.strona||'1'; 
   document.getElementById('sRs').value=v.rst_sek||'5'; document.getElementById('sRh').value=v.rst_hi||'1';
   document.getElementById('sPmT').value=v.pm_time||'0'; document.getElementById('sPmC').value=v.pm_czuw||'30';
-  document.getElementById('sIpA').value=v.ip_allow||'';
+  document.getElementById('sIpA').value=v.ip_allow||''; document.getElementById('sNt').value=v.net_test===undefined?'google.com':v.net_test;
   document.getElementById('sNaz').value=v.nazwa||'pico-flasher';
   document.getElementById('sMq').value=v.mqtt_proxy||'0'; document.getElementById('sLm').value=v.log_mqtt_pomin||'1'; document.getElementById('sLn').value=v.log_noch_pomin||'0'; document.getElementById('sMqd').value=v.mqtt_down||'0';
   document.getElementById('sAm').value=v.ap_mqtt||'0'; document.getElementById('sAb').value=v.ap_broker||'loranet.pl:1883';
   document.getElementById('sAt').value=v.ap_tls||'0'; document.getElementById('sAn').value=v.ap_ntp||'0'; document.getElementById('sAc').value=v.ap_mcast||'0';
-  document.getElementById('sNet').value=v.net_mode||'wifi'; document.getElementById('sEm').value=v.eth_mod||'0'; document.getElementById('sEs').value=v.eth_spi||'10'; document.getElementById('sLa').value=v.log_api_auto||'1'; document.getElementById('sZl').value=v.zas_lora||'1'; document.getElementById('sLf').value=v.log_flash||'1'; document.getElementById('sLfl').value=v.log_filtr||''; document.getElementById('sPl').value=v.plytka||'1'; document.getElementById('sMs').value=v.mail_serwer||''; document.getElementById('sMo').value=v.mail_okres||'7'; document.getElementById('sMa').value=v.mail_alarm||'1';
+  document.getElementById('sNet').value=v.net_mode||'wifi'; document.getElementById('sEm').value=v.eth_mod||'0'; document.getElementById('sEs').value=v.eth_spi||'10'; document.getElementById('sLa').value=v.log_api_auto||'1'; document.getElementById('sZf').value=v.zew_flash||'1'; document.getElementById('sXs').value=v.xf_spi||'20'; document.getElementById('xfSt').textContent=v.xf_txt||''; document.getElementById('sZl').value=v.zas_lora||'1'; document.getElementById('sLf').value=v.log_flash||'1'; document.getElementById('sLfl').value=v.log_filtr||''; document.getElementById('sPl').value=v.plytka||'1'; document.getElementById('sMs').value=v.mail_serwer||''; document.getElementById('sMo').value=v.mail_okres||'7'; document.getElementById('sMa').value=v.mail_alarm||'1';
   document.getElementById('sTz').value=v.term_zr||'0'; document.getElementById('sTa').value=v.term_zal||'2.0'; document.getElementById('sTw').value=v.term_wyl||'5.0';
   document.getElementById('sTb').value=v.term_brak_min||'30'; document.getElementById('sTbz').value=v.term_brak||'0'; document.getElementById('sTn').value=v.term_nisko||'0'; document.getElementById('sTp').value=v.term_pop||'0.0';
   mbRows(); document.getElementById('sMbo').value=v.mb_on||'0'; document.getElementById('sMbb').value=v.mb_baud||'9600'; document.getElementById('sMbt').value=v.mb_odpyt||'30';
@@ -2590,8 +2957,12 @@ async function togSet(){
   document.getElementById('pmSt').textContent=v.pm_on=='1'?'tryb POWMAN: WLACZONY':'tryb POWMAN: wylaczony';
   rstLabel();
   ['cmd_on','cmd_sleep','cmd_ap_on','cmd_ap_off','cmd_temp'].forEach((k,i)=>document.getElementById('c'+i).value=v[k]||'');
+  document.getElementById('krtT').innerHTML=KRT.map((d,i)=>'<tr><td>'+d+'</td><td><input id="k'+i+'" maxlength="20" placeholder="'+d+'"></td></tr>').join('');
+  KRT.forEach((d,i)=>document.getElementById('k'+i).value=v['krt'+i]||'');
+  document.getElementById('sAdr').value=v.lora_adr||''; document.getElementById('sAdw').value=v.adr_wymag||'0';
   ['sApP','sApP2','sStP','sTok','sTok2'].forEach(id=>document.getElementById(id).value='');
 }
+const KRT=['AKTUALIZUJ_INTERNET','POBIERZ_INTERNET','DOWNGRADE','WGRAJ_PEWNY','USUN_PAKIET','INNA_PLYTKA','PORT_WEZLA','RESTART_PICO'];
 async function zapiszUst(){
   const g=id=>document.getElementById(id).value;
   const sta=document.getElementById('mSTA').checked?'1':'0';
@@ -2600,13 +2971,16 @@ async function zapiszUst(){
   if(g('sTok')!=g('sTok2')){ alert('Haslo strony (token): oba pola musza byc takie same'); return; }
   if(g('sApP')!=g('sApP2')){ alert('Haslo AP: oba pola musza byc takie same'); return; }
   if(!confirm('Zapisac ustawienia i zrestartowac Pico?'+(sta=='1'?'\nPico przejdzie w tryb STA - strona bedzie pod innym adresem.':''))) return;
-  const b=new URLSearchParams({ap_ssid:g('sApS'),ap_pass:g('sApP'),sta:sta,sta_ssid:g('sStS'),sta_pass:g('sStP'),ch:g('sCh'),senders:g('sSnd'),url:g('sUrl'),brak_odp:g('sOdp'),rst_pin:g('sRp'),rst_sek:g('sRs'),rst_hi:g('sRh'),pm_time:g('sPmT'),pm_czuw:g('sPmC'),v_kor:g('sVk'),v_prog:g('sVp'),ip_allow:g('sIpA'),nazwa:g('sNaz'),mqtt_proxy:g('sMq'),log_mqtt_pomin:g('sLm'),log_noch_pomin:g('sLn'),mqtt_down:g('sMqd'),ap_mqtt:g('sAm'),ap_broker:g('sAb'),ap_tls:g('sAt'),ap_ntp:g('sAn'),ap_mcast:g('sAc'),net_mode:g('sNet'),eth_mod:g('sEm'),eth_spi:g('sEs'),log_api_auto:g('sLa'),zas_lora:g('sZl'),log_flash:g('sLf'),log_filtr:g('sLfl'),plytka:g('sPl'),mail_serwer:g('sMs'),mail_okres:g('sMo'),mail_alarm:g('sMa'),term_zr:g('sTz'),term_zal:g('sTa'),term_wyl:g('sTw'),term_brak_min:g('sTb'),term_brak:g('sTbz'),term_nisko:g('sTn'),term_pop:g('sTp'),mb_on:g('sMbo'),mb_baud:g('sMbb'),mb_odpyt:g('sMbt'),mb_wysyl:g('sMbw'),term_mb:g('sTm'),...mbZbierz(),mail_on:g('sMon'),mail_login:g('sMl'),mail_haslo:g('sMh'),mail_do:g('sMd'),hop:g('sHop'),strona:g('sStr'),sta_ip:g('sSip'),sta_mask:g('sSmk'),sta_gw:g('sSgw'),sta_dns:g('sSdn'),eth_ip:g('sEip'),eth_mask:g('sEmk'),eth_gw:g('sEgw'),eth_dns:g('sEdn'),
-    cmd_on:g('c0'),cmd_sleep:g('c1'),cmd_ap_on:g('c2'),cmd_ap_off:g('c3'),cmd_temp:g('c4')});
+  const b=new URLSearchParams({ap_ssid:g('sApS'),ap_pass:g('sApP'),sta:sta,sta_ssid:g('sStS'),sta_pass:g('sStP'),ch:g('sCh'),senders:g('sSnd'),url:g('sUrl'),brak_odp:g('sOdp'),rst_pin:g('sRp'),rst_sek:g('sRs'),rst_hi:g('sRh'),pm_time:g('sPmT'),pm_czuw:g('sPmC'),v_kor:g('sVk'),v_prog:g('sVp'),ip_allow:g('sIpA'),net_test:g('sNt'),nazwa:g('sNaz'),mqtt_proxy:g('sMq'),log_mqtt_pomin:g('sLm'),log_noch_pomin:g('sLn'),mqtt_down:g('sMqd'),ap_mqtt:g('sAm'),ap_broker:g('sAb'),ap_tls:g('sAt'),ap_ntp:g('sAn'),ap_mcast:g('sAc'),net_mode:g('sNet'),eth_mod:g('sEm'),eth_spi:g('sEs'),log_api_auto:g('sLa'),zew_flash:g('sZf'),xf_spi:g('sXs'),zas_lora:g('sZl'),log_flash:g('sLf'),log_filtr:g('sLfl'),plytka:g('sPl'),mail_serwer:g('sMs'),mail_okres:g('sMo'),mail_alarm:g('sMa'),term_zr:g('sTz'),term_zal:g('sTa'),term_wyl:g('sTw'),term_brak_min:g('sTb'),term_brak:g('sTbz'),term_nisko:g('sTn'),term_pop:g('sTp'),mb_on:g('sMbo'),mb_baud:g('sMbb'),mb_odpyt:g('sMbt'),mb_wysyl:g('sMbw'),term_mb:g('sTm'),...mbZbierz(),mail_on:g('sMon'),mail_login:g('sMl'),mail_haslo:g('sMh'),mail_do:g('sMd'),hop:g('sHop'),strona:g('sStr'),sta_ip:g('sSip'),sta_mask:g('sSmk'),sta_gw:g('sSgw'),sta_dns:g('sSdn'),eth_ip:g('sEip'),eth_mask:g('sEmk'),eth_gw:g('sEgw'),eth_dns:g('sEdn'),
+    cmd_on:g('c0'),cmd_sleep:g('c1'),cmd_ap_on:g('c2'),cmd_ap_off:g('c3'),cmd_temp:g('c4'),lora_adr:g('sAdr'),adr_wymag:g('sAdw')});
+  if(document.getElementById('k0')) KRT.forEach((d,i)=>b.set('krt'+i,g('k'+i)));
   if(g('sTok')){ if(g('sTok').length<12){ alert('Haslo strony: min. 12 znakow'); return; }
     try{ const nt=nowyTok(g('sTok')); for(const k in nt) b.set(k,nt[k]); }catch(x){ alert(x.message); return; } }
   const r=await F('/settings',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b});
   const txt=await r.text(); alert(txt);
-  if(r.status==200 && g('sTok')) location.reload();     // nowe haslo - sesje skasowane, logowanie od nowa
+  if(r.status==200 && txt.indexOf('uruchomi sie ponownie')>=0){ document.body.style.opacity='0.5'; setTimeout(()=>location.reload(),20000); return; }   // restart Pico - strona od nowa po 20 s
+  if(r.status==200 && g('sTok')) location.reload();
+  if(r.status==200){ setOn=false; togSet(); }          // odswiez widok ustawien (np. predkosc SPI zmieniona przez Pico)     // nowe haslo - sesje skasowane, logowanie od nowa
 }
 // Zapis podgladu w przegladarce: wszystko, co przyszlo od START, w pamieci karty i w IndexedDB (przetrwa odswiezenie
 // strony i zawieszenie/restart Pico). Do 3 MB na kazdy log (najstarsze odpadaja).
@@ -2654,10 +3028,12 @@ async function updLog(){                              // tylko nowe linie (przyr
   if (atBottom) e.scrollTop = e.scrollHeight;
 }
 let tickT = 0, tickW = false;                        // jedna petla odswiezania: wywolanie tick() z przycisku nie tworzy drugiej (dublowalo log)
-async function tick(){ if (tickW) return; tickW = true; clearTimeout(tickT); try { await tick0(); } finally { tickW = false; } }
+let tickOd = 0, pkStan = '';
+async function tick(){ if (tickW && Date.now() - tickOd < 25000) return; tickW = true; tickOd = Date.now(); clearTimeout(tickT); try { await tick0(); } finally { tickW = false; } }
 async function tick0(){
   try{
-    const rs = await F('/status');
+    const ac = new AbortController(), at = setTimeout(() => ac.abort(), 15000);   // zerwane polaczenie (np. po odbiorze pakietu) nie blokuje odswiezania
+    let rs; try { rs = await F('/status', { signal: ac.signal }); } finally { clearTimeout(at); }
     if (rs.status == 401) { pokazLogin(); return; }
     if (rs.status == 503) {                             // Pico odbiera plik - nie przeszkadzamy, sprawdzamy co 30 s
       const m = (await rs.text()).match(/odbior (\d+)\/(\d+)/);
@@ -2668,11 +3044,11 @@ async function tick0(){
       tickT = setTimeout(tick, next); return;
     }
     const st = await rs.text();
-    const pm = st.match(/pakiet: KOMPLETNY \(([^)]*)\)/); pkgTryb = pm ? pm[1] : '';
-    const fb = document.getElementById('flBtn');
-    fb.textContent = pkgTryb.indexOf('aktualizacja') >= 0 ? 'Aktualizuj firmware (sam program)'
-                   : pkgTryb.indexOf('pelna') >= 0 ? 'Pelna instalacja firmware' : 'Flashuj pakiet z Pico';
-    fb.style.display = st.indexOf('pakiet: KOMPLETNY') >= 0 ? '' : 'none';
+    const v = st.match(/wersja Pico ([^ |]+)/); if (v) document.getElementById('ver').textContent = 'v' + v[1];   // od razu, przed logami i opisem
+    if (/FLASH: TRWA/.test(st)) flBlok(true); else if (flTrwa && Date.now() > flTrwa) { flBlok(false); pkStan = ''; }   // koniec wgrywania - lista od nowa
+    const pkS = (st.match(/pakiet: [^|]*/) || [''])[0] + (st.split('FLASH: ')[1] || '').split('|')[0];
+    if (pkS != pkStan && Date.now() - pklT > 3000) pkl(pkStan !== '');   // na starcie lista juz pobierana rownolegle; po zmianie - swieza z ukladu                           // nowy / usuniety / wgrany pakiet - lista od razu aktualna (z zew. flashem i bez)
+    pkStan = pkS;
     const ip = st.match(/\| IP ([0-9.]+)/), tp = st.match(/temp Pico ([0-9.-]+)/);
     const pw = st.match(/port wezla 4403: wlaczony, zostalo ([^|]*)/), bp = document.getElementById('bPort');
     if (bp) { bp.dataset.on = pw ? '1' : ''; bp.textContent = pw ? 'Dezaktywuj port 4403' + (/POLACZONY/.test(pw[1]) ? ' (polaczony)' : '') : 'Port wezla 4403';
@@ -2681,7 +3057,7 @@ async function tick0(){
     if (nz) picoNazwa = nz[1];
     if (ip) document.title = (nz && nz[1] != 'pico-flasher' ? nz[1] : 'Pico2W flasher') + ', IP ' + ip[1] + (tp ? ', ' + tp[1] + '\u00B0C' : '');
     document.getElementById('logBtn').textContent = 'Zbieranie logow: ' + (st.indexOf('logi: zbierane')>=0 ? 'WL (kliknij by wylaczyc)' : 'WYL (kliknij by wlaczyc)');
-    document.getElementById('st').textContent = st.split('\n').map(w=>w.split(' | ').map(x=>x.replace(/ /g,'\u00a0')).join(' | ')).join('\n');   // 3 wiersze, bez lamania wewnatrz pola
+    document.getElementById('st').textContent = st.split('\n').map(w=>w.split(' | ').filter(x=>x.indexOf('pakiet: ')!=0).map(x=>x.replace(/ /g,'\u00a0')).join(' | ')).join('\n');   // 3 wiersze, bez lamania wewnatrz pola
     document.getElementById('apOff').style.display = st.indexOf('TRYB AP DLA WEZLOW') >= 0 ? '' : 'none';
     const up = st.match(/uptime: (\d+) s/);
     const start = up && parseInt(up[1]) < 20;     // pierwsze 20 s po starcie Pico: tylko status co 10 s
@@ -2693,7 +3069,6 @@ async function tick0(){
     const fl = (st.split('FLASH: ')[1]||'').split(' ')[0] + (st.indexOf('KOMPLETNY')>=0);
     if (!busy) await prog();
     if (!busy && infoOn && (fl !== lastFl || ++infoN >= 15)) { lastFl = fl; infoN = 0; await loadInfo(); }
-    const v = st.match(/wersja Pico ([^ |]+)/); if (v) document.getElementById('ver').textContent = 'v' + v[1];
     let next = start ? 10000 : 2000;
     if (busy && !start) {                                         // odbior: jedno zapytanie po szacowanym czasie do konca
       const m = st.match(/odbior (\d+)\/(\d+)/);
@@ -2708,7 +3083,7 @@ async function tick0(){
 }
 if(sessionStorage.getItem('zmien')){ sessionStorage.removeItem('zmien'); document.getElementById('zmien').style.display='block'; }
 setTimeout(apWezly,3000); setInterval(apWezly,30000);
-linki(); tick();                                         // bez sesji /status zwroci 401 -> strona logowania
+linki(); tick(); pkl();                                  // bez sesji /status zwroci 401 -> strona logowania; lista pakietow od razu, rownolegle ze stanem
 </script></body></html>)HTML";
 
 void handleRoot(bool strona) {
@@ -2721,7 +3096,11 @@ void handleRoot(bool strona) {
   server.sendHeader("X-Frame-Options", "DENY");
   server.sendHeader("X-Content-Type-Options", "nosniff");
   server.sendHeader("Referrer-Policy", "no-referrer");
-  server.sendHeader("Cache-Control", "no-store");
+  static const String etag = String("\"") + PICO_VER + "-" + __DATE__ + "-" + __TIME__ + "\"";
+  String et = etag; et.replace(" ", "_"); et += strona ? "p" : "l";
+  server.sendHeader("Cache-Control", "no-cache, private");   // od 0.69: bez pobierania 66 KB przy kazdym wejsciu (zawsze z kontrola u Pico)
+  server.sendHeader("ETag", et);
+  if (server.header("If-None-Match") == et) { server.send(304, "text/html", ""); return; }
   server.send_P(200, "text/html", strona ? PAGE : LOGIN);
 }
 
@@ -2771,9 +3150,11 @@ void vsysService(bool start) {
 }
 
 void handleStatus() {
-  FSInfo fi; LittleFS.info(fi);
-  bool pkg = LittleFS.exists(PKG_PATH);
-  bool pkgOk = LittleFS.exists(PKG_OK_PATH);
+  static FSInfo fi; static uint32_t fiMs = 0;           // od 0.77: strona pyta co 2 s - przeglad LittleFS najwyzej co 10 s
+  if (!fiMs || (millis() - fiMs > 10000UL && fwState != 1 && !upActive)) { lfsInfo(fi); fiMs = millis() | 1; }   // w trakcie odbioru / wgrywania / CRC - ostatnia wartosc
+  bool zaj = lfsZajety();                                // wgrywanie z flasha wewnetrznego: pakiet jest i jest sprawdzony
+  bool pkg = zaj || fsP(PKG_PATH).exists(PKG_PATH);
+  bool pkgOk = zaj || fsP(PKG_OK_PATH).exists(PKG_OK_PATH);
   // 3 wiersze: wezel | Pico i siec | zasoby i logi (wersja Pico zawsze na koncu - skrypt jej szuka)
   String w1 = String(" | ESP32-S3: ") + (heltecMounted ? (bootStan == 1 ? "PODLACZONY, trwa start wezla" : "PODLACZONY") : "brak") +
              " | odebrano: " + String(totalBytes) +
@@ -2799,9 +3180,9 @@ void handleStatus() {
   FSInfo mi; if (malyOk) MalyFS.info(mi);
   String w3 = " | FS: " + String((unsigned long)(fi.usedBytes / 1024)) + "/" + String((unsigned long)(fi.totalBytes / 1024)) + " KB" +
              (malyOk ? " (ustawienia/zdarzenia " + String((unsigned long)(mi.usedBytes / 1024)) + "/" + String((unsigned long)(mi.totalBytes / 1024)) + " KB" + (zdBlad ? ", BLEDY ZAPISU ZDARZEN: " + String(zdBlad) : String("")) + ")" : String(" (BEZ MALEGO FS)")) +
-             obciazenieTxt() + " | " + xfTxt() + mqttTxt() + apTxt() +
+             obciazenieTxt() + " | " + xfTxt() + mqttTxt() + netTxt() + apTxt() +
              " | logi: " + (cfg.logOn ? "zbierane" : "WYLACZONE") + logiFlashTxt() +
-             (mailWl() ? String(" | logi mailem: ") + (cfg.mailOkres < 0 ? "tylko na zadanie" : cfg.mailOkres == 1 ? "restart + codziennie" : cfg.mailOkres == 7 ? "restart + co tydzien" : "po restarcie") + (cfg.logFlash && cfg.mailOkres >= 0 ? " + po 1/3 miejsca" : "") : String("")) +
+             (mailWl() ? String(" | logi mailem: ") + (cfg.mailOkres == -1 ? "tylko na zadanie" : cfg.mailOkres == -2 ? "przyrostowo" : cfg.mailOkres == 1 ? "restart + codziennie" : cfg.mailOkres == 7 ? "restart + co tydzien" : "po restarcie") + (cfg.logFlash && cfg.mailOkres != -1 ? (cfg.mailOkres == -2 ? " (po 1/3 miejsca i przed rotacja)" : " + po 1/3 miejsca") : "") : String("")) +
              " | uptime: " + String(millis() / 1000) + " s | wersja Pico " + PICO_VERSION + " | kompilacja " + (PICO_BLD_TAG + 8);
   String s = w1.substring(3) + "\n" + w2.substring(3) + "\n" + w3.substring(3);
   server.sendHeader("Connection", "close");
@@ -3112,14 +3493,15 @@ static void audytOp(const String& ip) {
     {"/logcollect", "ZBIERANIE LOGOW"}, {"/settings_reset", "USTAWIENIA DOMYSLNE"}, {"/downgrade", "DOWNGRADE"},
     {"/fw_begin", "WYSYLANIE PAKIETU START"}, {"/fw_end", "WYSYLANIE PAKIETU KONIEC"}, {"/fw_flash", "FLASH START"},
     {"/cfg_send", "KONFIGURACJA WEZLA START"}, {"/ap_off", "KONIEC TRYBU AP"}, {"/pico_reboot", "RESTART PICO"},
-    {"/mail_wyslij", "LOGI MAILEM"}, {"/plytka_zgoda", "KONTROLA PLYTKI"}, {"/wezel_zapomnij", "ZAPOMNIJ WEZEL"}, {"/pakiet_usun", "USUNIECIE PAKIETU"} };
+    {"/mail_wyslij", "LOGI MAILEM"}, {"/plytka_zgoda", "KONTROLA PLYTKI"}, {"/wezel_zapomnij", "ZAPOMNIJ WEZEL"}, {"/pakiet_usun", "USUNIECIE PAKIETU"}, {"/pakiet_akcja", "OPERACJA NA PAKIECIE"} };
   String u = server.uri(), op;
   if (u == "/settings" && server.method() == HTTP_POST) {
     op = "ZMIANA USTAWIEN";
     if (server.args() <= 6) { op += ":"; for (int i = 0; i < server.args(); i++) if (server.argName(i) != "plain") op += " " + server.argName(i); }
   } else for (auto& o : OP) if (u == o[0]) { op = o[1]; break; }
   if (!op.length()) return;
-  if (u == "/fw_flash" || u == "/cfg_send" || u == "/fw_end") opKto = ip + " " + audKto;
+  if (u == "/fw_flash" || u == "/cfg_send" || u == "/fw_end" || u == "/pakiet_akcja") opKto = ip + " " + audKto;
+  if (u == "/pakiet_akcja") op += ": " + server.arg("co") + " " + server.arg("kt");
   logf("[AUDYT] %s %s %s\n", ip.c_str(), audKto.c_str(), op.c_str());
 }
 static bool uriBezZmianyHasel() {      // dostepne mimo domyslnych hasel - zeby dalo sie je zmienic
@@ -3169,7 +3551,8 @@ void handleFwBegin() {
       server.send(409, "text/plain", "Odrzucone przed wysylaniem (nic nie usunieto): " + err); return;
     }
   }
-  const uint32_t FS_REZERWA = 96 * 1024;              // zostaje wolne po calym pakiecie: ustawienia, zdarzenia, starty, praca LittleFS
+  const bool naXf = !picoUpd && xfStan == 1;          // pakiet wezla na zewnetrzny flash (od 0.61)
+  const uint32_t FS_REZERWA = naXf ? 512 * 1024 : 96 * 1024;   // zostaje wolne po calym pakiecie (uklad: od 0.80 512 KB)
   {                                                   // najpierw sprawdzenie miejsca - przy odmowie nic nie jest usuwane
     uint32_t mozna = miejsceNaPakiet(picoUpd);
     if (upTotal == 0 || upTotal + FS_REZERWA > mozna) {
@@ -3181,24 +3564,32 @@ void handleFwBegin() {
     }
   }
   // Przed aktualizacja Pico: usun pakiet ESP i pliki pomocnicze (zostaja ustawienia i historia)
-  LittleFS.remove(PKG_OK_PATH);
-  LittleFS.remove(PKG_PATH);
-  LittleFS.remove(PKG_INFO_PATH);
+  bool tymcz = false;                                 // pakiet na uklad: gdy zmiesci sie obok starego - stary zostaje do weryfikacji nowego
+  if (naXf) pkgPrzedNowym();                          // pakiet pewny -> drugi slot, niepewny drugi usuniety
+  if (naXf) {
+    XfFS.remove(PKG_TMP);
+    FSInfo xi; XfFS.info(xi);
+    tymcz = (uint32_t)(xi.totalBytes - xi.usedBytes) + nlRozmiar() >= upTotal + FS_REZERWA && fsP(PKG_PATH).exists(PKG_PATH);
+  }
+  if (picoUpd) pkgUsunWewn();                         // aktualizacja Pico: pakiet wezla na zewnetrznym flashu zostaje
+  else if (!tymcz) pkgUsunWszedzie();
   LittleFS.remove(DL_INFO_PATH);                     // pobranie z internetu nieaktualne
   LittleFS.remove(CFGX_KEY_PATH); LittleFS.remove(ETAP_PATH);
   if (picoUpd) { LittleFS.remove(CFG_PENDING_PATH); LittleFS.remove(PICO_BIN); }
-  upPath = picoUpd ? PICO_BIN : PKG_PATH;
-  if (!picoUpd) nlUsunWszystkie();                    // pakiet wezla: logi wezla z flasha usuwane przed odbiorem
-  if (upTotal) logZwolnij(upTotal + FS_REZERWA);        // miejsce kosztem najstarszych logow wezla (aktualizacja Pico)
-  FSInfo fi; LittleFS.info(fi);
+  upPath = picoUpd ? PICO_BIN : tymcz ? PKG_TMP : PKG_PATH;
+  if (tymcz) logText("[PICO] Nowy pakiet do pliku tymczasowego na zewnetrznym flashu - poprzedni pakiet zostaje do weryfikacji nowego\n");
+  if (!picoUpd && !naXf) nlUsunWszystkie();          // pakiet wezla na flash wewnetrzny: logi wezla z niego usuwane przed odbiorem
+  FS& cel = naXf ? XfFS : LittleFS;
+  if (upTotal) logZwolnij(upTotal + FS_REZERWA, &cel);  // miejsce kosztem najstarszych logow wezla (na ukladzie: tylko tyle, ile trzeba)
+  FSInfo fi; cel.info(fi);
   uint32_t freeB = (uint32_t)(fi.totalBytes - fi.usedBytes);
   if (upTotal == 0 || upTotal + FS_REZERWA > freeB) {
     logf("[PICO] Pakiet %lu B nie zmiesci sie (wolne %lu B)\n", (unsigned long)upTotal, (unsigned long)freeB);
     server.send(507, "text/plain", "Za malo miejsca na Pico"); return;
   }
   if (upFile) upFile.close();
-  upFile = LittleFS.open(upPath, "w");
-  if (!upFile && malyOk && fwState != 1) {                           // uszkodzony duzy FS: format (ustawienia i zdarzenia sa na malym FS) i druga proba
+  upFile = fsP(upPath).open(upPath, "w");
+  if (!upFile && !naXf && malyOk && fwState != 1) {                           // uszkodzony duzy FS: format (ustawienia i zdarzenia sa na malym FS) i druga proba
     LittleFS.format(); LittleFS.begin(); nlInit();
     logText("[PICO] Nie mozna utworzyc pliku w LittleFS - duzy FS sformatowany (ustawienia na malym FS zachowane)\n");
     upFile = LittleFS.open(upPath, "w");
@@ -3206,8 +3597,13 @@ void handleFwBegin() {
   if (!upFile) { server.send(500, "text/plain", "Nie mozna utworzyc pliku"); return; }
   upNext = 0; upActive = true; upIp = klientIp(); upLastMs = millis();
   fwState = 0; fwPct = 0; strcpy(fwMsg, "odbior pakietu");
-  logf("\n[PICO] Odbior %s: %lu B, CRC %08lX\n", picoUpd ? "AKTUALIZACJI PICO" : "pakietu",
-       (unsigned long)upTotal, (unsigned long)upTotalCrc);
+  String miejsce = naXf ? String("zewnetrzny flash ") + xfNazwa + " " + String(xfRozm >> 20) + " MB" + (tymcz ? " (poprzedni pakiet zostaje do weryfikacji nowego)" : "")
+                        : String("flash wewnetrzny Pico");
+  if (picoUpd) cfgpStop(); else cfgpStart(upTotalCrc, upTotal);
+  upTresc = picoUpd ? String("") : server.header("X-Tresc"); upTresc.trim(); if (upTresc.length() > 8) upTresc = "";
+  logf("\n[PICO] Odbior %s: %lu B, CRC %08lX -> %s\n", picoUpd ? "AKTUALIZACJI PICO" : "pakietu",
+       (unsigned long)upTotal, (unsigned long)upTotalCrc, miejsce.c_str());
+  server.sendHeader("X-Miejsce", miejsce);               // skrypt pokazuje, dokad idzie pakiet
   server.send(200, "text/plain", "OK 0");
 }
 
@@ -3241,6 +3637,7 @@ void handleFwChunkDone() {
   else {
     uint32_t tw = millis();
     sumRxMs += tw - chunkT0;
+    if (upPath != PICO_BIN) cfgpKawalek(chunkBuf, chunkLen, chunkOffset);   // konfiguracja szyfrowana przed zapisem
     size_t w = upFile ? upFile.write(chunkBuf, chunkLen) : 0;
     sumWrMs += millis() - tw; sumChunks++;
     if (w != chunkLen) chunkResult = 5;
@@ -3250,9 +3647,9 @@ void handleFwChunkDone() {
     case 1: {
       int pct = upTotal ? (int)((uint64_t)upNext * 100 / upTotal) : 0;
       if (pct / 10 != (int)((uint64_t)(upNext - chunkLen) * 100 / (upTotal ? upTotal : 1)) / 10)
-        { logf("[PICO] Odebrano %lu/%lu KB (%d%%) - sredni czas kawalka: odbior z sieci %lu ms, zapis flash %lu ms\n",
+        { logf("[PICO] Odebrano %lu/%lu KB (%d%%) - sredni czas kawalka: odbior z sieci %lu ms, zapis %s %lu ms\n",
                (unsigned long)(upNext / 1024), (unsigned long)(upTotal / 1024), pct,
-               (unsigned long)(sumChunks ? sumRxMs / sumChunks : 0), (unsigned long)(sumChunks ? sumWrMs / sumChunks : 0));
+               (unsigned long)(sumChunks ? sumRxMs / sumChunks : 0), &fsP(upPath) == &XfFS ? "zew. flash" : "flash", (unsigned long)(sumChunks ? sumWrMs / sumChunks : 0));
           sumRxMs = sumWrMs = sumChunks = 0; }
       server.send(200, "text/plain", "OK " + String((unsigned long)upNext));
       break;
@@ -3275,12 +3672,12 @@ void handleFwChunkDone() {
 // POST /fw_end - kontrola CRC całego pliku ODCZYTANEGO z pamięci Pico
 // Wyciaga opis (wpis INFO) z pakietu do /pkg.info
 void savePkgInfo() {
-  File f = LittleFS.open(PKG_PATH, "r"); if (!f) return;
+  File f = fsP(PKG_PATH).open(PKG_PATH, "r"); if (!f) return;
   PkgHdr h; PkgEnt e; bool found = false;
   if (f.read((uint8_t*)&h, sizeof(h)) == sizeof(h) && h.count <= 8)
     for (int i = 0; i < h.count && !found; i++)
       if (f.read((uint8_t*)&e, sizeof(e)) == sizeof(e) && e.offset == INFO_OFFSET && e.size < 2000) found = true;
-  File o = LittleFS.open(PKG_INFO_PATH, "w");
+  File o = fsP(PKG_INFO_PATH).open(PKG_INFO_PATH, "w");
   if (o) {
     if (found && f.seek(e.dataPos)) { for (uint32_t k = 0; k < e.size; k++) { int c = f.read(); if (c < 0) break; o.write((uint8_t)c); } }
     else o.print("(pakiet bez opisu - zbudowany starszym skryptem)");
@@ -3290,14 +3687,15 @@ void savePkgInfo() {
 }
 
 void loadPkgMode() {
-  String l = LittleFS.exists(PKG_OK_PATH) ? infoLine(readFileStr(PKG_INFO_PATH), "tryb:") : String("");
+  String l = fsP(PKG_OK_PATH).exists(PKG_OK_PATH) ? infoLine(readFileStr(PKG_INFO_PATH), "tryb:") : String("");
   pkgMode = l.length() > 6 ? l.substring(6) : String("");
   pkgMode.trim();
 }
 
 void handleInfo() {
-  String pkg = LittleFS.exists(PKG_OK_PATH) ? readFileStr(PKG_INFO_PATH) : String("brak kompletnego pakietu");
-  String node = readFileStr(NODE_INFO_PATH);
+  bool zaj = lfsZajety();                              // od 0.75: w trakcie wgrywania z flasha wewnetrznego bez czytania LittleFS
+  String pkg = zaj ? String("(trwa wgrywanie - opis po zakonczeniu)") : fsP(PKG_OK_PATH).exists(PKG_OK_PATH) ? readFileStr(PKG_INFO_PATH) : String("brak kompletnego pakietu");
+  String node = zaj ? String("(trwa wgrywanie)") : readFileStr(NODE_INFO_PATH);
   node.replace("FW|", "Firmware wgrany ");
   node.replace("CFG|", "Konfiguracja wgrana ");
   node.replace("OTA|", "OTA wgrane ");
@@ -3308,7 +3706,10 @@ void handleInfo() {
            (uz < lim ? String(")") : String(") - ZA DUZY, maly FS wylaczony")) + ", maly FS " + (malyOk ? "wlaczony" : "WYLACZONY");
   } else prog = "rozmiar programu nieznany";
   server.sendHeader("Connection", "close");
-  server.send(200, "text/plain", "PICO " + String(PICO_VERSION) + ": " + prog + "\n\nPAKIET NA PICO:\n" + pkg + "\n\nOSTATNIO WGRANE DO WEZLA:\n" + (node.length() ? node : String("brak danych")));
+  char nn[12] = ""; if (logNodeNum) snprintf(nn, sizeof(nn), ", !%08lx", (unsigned long)logNodeNum);
+  String wez = nodeFw[0] ? String("firmware ") + nodeFw + (nodeLong[0] ? String(", ") + nodeLong + (nodeShort[0] ? String(" / ") + nodeShort : String("")) : String("")) +
+               String(nn) : String("brak odczytu (wezel jeszcze nie polaczony przez API)");
+  server.send(200, "text/plain", "PICO " + String(PICO_VERSION) + ": " + prog + "\n\nWEZEL TERAZ (wedlug wezla):\n" + wez + "\n\nPAKIET NA PICO:\n" + pkg + "\n\nOSTATNIO WGRANE DO WEZLA:\n" + (node.length() ? node : String("brak danych")));
 }
 
 // Czy plik to program tego projektu: w .bin musi byc znacznik "PICOVER=" (PICO_VER_TAG, od 0.23).
@@ -3355,19 +3756,24 @@ bool picoBinOk(const char* path) {
 }
 
 void handleFwEnd() {
+  pklZmiana();
   rp2040.wdt_reset();
   if (!authOk()) return;
   if (!upActive) { server.send(409, "text/plain", "Brak /fw_begin"); return; }
   if (klientIp() != upIp) { server.send(409, "text/plain", "Odbior rozpoczety z innego adresu"); return; }
   if (upNext != upTotal)       { server.send(409, "text/plain", "NEXT " + String((unsigned long)upNext)); return; }
   if (upFile) upFile.close();
-  File f = LittleFS.open(upPath, "r");
-  uint32_t crc = 0xFFFFFFFF; size_t n, tot = 0;
-  while (f && (n = f.read(chunkBuf, 4096)) > 0) { crc = crc32Calc(crc, chunkBuf, n); tot += n; rp2040.wdt_reset(); }
-  if (f) f.close();
+  uint32_t crc = 0xFFFFFFFF, tot = 0; bool crcOk;
+  if (upPath == PICO_BIN) {
+    File f = LittleFS.open(upPath, "r"); size_t n;
+    while (f && (n = f.read(chunkBuf, 4096)) > 0) { crc = crc32Calc(crc, chunkBuf, n); tot += n; rp2040.wdt_reset(); }
+    if (f) f.close();
+    crcOk = (~crc) == upTotalCrc;
+  } else crcOk = pkgCrcPlik(upPath, upTotalCrc, &tot);
   upActive = false;
-  if (tot != upTotal || (~crc) != upTotalCrc) {
-    LittleFS.remove(upPath);
+  bool zaszyfr = upPath != PICO_BIN && cfgpStop();
+  if (tot != upTotal || !crcOk) {
+    fsP(upPath).remove(upPath);
     logf("[PICO] Kontrola calego pakietu NIEZGODNA (odczytano %u B) - usuniety\n", (unsigned)tot);
     server.send(400, "text/plain", "CRC calego pakietu niezgodne - pakiet usuniety");
     return;
@@ -3398,21 +3804,35 @@ void handleFwEnd() {
     server.send(200, "text/plain", "OK aktualizacja Pico zweryfikowana - Pico wgrywa ja i restartuje sie (ok. 30 s)");
     return;
   }
-  { File m = LittleFS.open(PKG_OK_PATH, "w"); if (m) { m.print(upTotalCrc, HEX); m.close(); } }
+  if (upPath == PKG_TMP) {                           // nowy pakiet zweryfikowany - dopiero teraz zastepuje poprzedni
+    pkgUsunWszedzie();
+    if (!XfFS.rename(PKG_TMP, PKG_PATH)) {
+      XfFS.remove(PKG_TMP); upPath = PKG_PATH;
+      logText("[PICO] Zewnetrzny flash: nie mozna zamienic pakietu (blad zapisu) - pakiet usuniety, wyslij ponownie\n");
+      server.send(500, "text/plain", "Blad zamiany pakietu na zewnetrznym flashu - wyslij ponownie"); return;
+    }
+    upPath = PKG_PATH; pkgUstalGdzie();
+    logText("[PICO] Poprzedni pakiet zastapiony nowym (zweryfikowanym)\n");
+  }
+  if (zaszyfr) logText("[PICO] Konfiguracja w pakiecie zaszyfrowana kluczem Pico\n");
+  metaZapisz(1, pkgNastNr(), false, false); metaUstawTresc(1, upTresc);
+  { File m = fsP(PKG_OK_PATH).open(PKG_OK_PATH, "w"); if (m) { m.print(upTotalCrc, HEX); m.close(); } }
   savePkgInfo();
   loadPkgMode();
   fwState = 0; fwPct = 0; strcpy(fwMsg, "pakiet gotowy");
   logf("[PICO] Pakiet kompletny i zweryfikowany z pamieci: %u B, CRC OK\n", (unsigned)tot);
-  server.send(200, "text/plain", "OK pakiet " + String((unsigned long)tot) + " B, CRC zgodne");
+  server.send(200, "text/plain", "OK pakiet " + String((unsigned long)tot) + " B, CRC zgodne" + (pkgNaXf ? String(", na zewnetrznym flashu ") + xfNazwa : String(", na flashu wewnetrznym Pico")));
 }
 
 void handleFwFlash() {
   if (!authOk()) return;
+  pkgOstatniNa1();
   if (fwState == 1)                 { server.send(409, "text/plain", "Flashowanie juz trwa"); return; }
-  if (!LittleFS.exists(PKG_PATH))   { server.send(404, "text/plain", "Brak pakietu na Pico"); return; }
-  if (!LittleFS.exists(PKG_OK_PATH)){ server.send(409, "text/plain", "Pakiet niekompletny lub niezweryfikowany - wyslij ponownie"); return; }
+  if (!fsP(PKG_PATH).exists(PKG_PATH))   { server.send(404, "text/plain", "Brak pakietu na Pico"); return; }
+  if (!fsP(PKG_OK_PATH).exists(PKG_OK_PATH)){ server.send(409, "text/plain", "Pakiet niekompletny lub niezweryfikowany - wyslij ponownie"); return; }
   if (!heltecMounted)               { server.send(409, "text/plain", "ESP32-S3 nie jest podlaczony"); return; }
   strncpy(opTime, server.header("X-Time").c_str(), sizeof(opTime) - 1);
+  flTylkoOta = false; flTylkoApp = false;
   fwState = 1; fwPct = 0; strcpy(fwMsg, "zlecone");
   reqCmd = 6;
   server.send(200, "text/plain", "Flashowanie uruchomione");
@@ -3420,8 +3840,9 @@ void handleFwFlash() {
 
 void handleCfgSend() {
   if (!authOk()) return;
+  pkgOstatniNa1();
   if (fwState == 1)                 { server.send(409, "text/plain", "Trwa inna operacja"); return; }
-  if (!LittleFS.exists(PKG_OK_PATH)){ server.send(409, "text/plain", "Brak kompletnego pakietu na Pico"); return; }
+  if (!fsP(PKG_OK_PATH).exists(PKG_OK_PATH)){ server.send(409, "text/plain", "Brak kompletnego pakietu na Pico"); return; }
   if (!heltecMounted)               { server.send(409, "text/plain", "ESP32-S3 nie jest podlaczony"); return; }
   strncpy(opTime, server.header("X-Time").c_str(), sizeof(opTime) - 1);
   fwState = 1; fwPct = 0; strcpy(fwMsg, "zlecone");
@@ -3442,10 +3863,11 @@ void loadSettings() {
   String tokJawny;                                     // do 0.39 haslo bylo zapisane jawnie - zamiana na skrot
   cfg.staSsid = ""; cfg.staPass = ""; cfg.sta = false; cfg.ch = 1; cfg.senders = ""; cfg.url = ""; cfg.logOn = true;
   cfg.brakOdp = 0; cfg.rstPin = 22; cfg.rstSek = 5; cfg.rstHigh = true;
-  cfg.pmTime = "0"; cfg.pmCzuw = 30; cfg.vKor = 0; cfg.vProg = 0; cfg.ipAllow = ""; cfg.dgDo = 0; cfg.mtCzas = 0; cfg.netMode = "wifi"; cfg.ethMod = 0; cfg.ethSpi = 10; cfg.logApiAuto = true; cfg.zasLora = true; cfg.logFlash = true; cfg.logFiltr = ""; cfg.mailSerwer = cfg.mailLogin = cfg.mailHaslo = cfg.mailDo = ""; cfg.mailOn = false; cfg.plytka = true; cfg.mailOkres = 7; cfg.mailAlarm = true; cfg.termZr = 0; cfg.termZal = 2; cfg.termWyl = 5; cfg.termPop = 0; cfg.termBrakMin = 30; cfg.termBrakZal = false; cfg.termNisko = false;
+  cfg.pmTime = "0"; cfg.pmCzuw = 30; cfg.vKor = 0; cfg.vProg = 0; cfg.ipAllow = ""; cfg.netTest = "google.com"; cfg.dgDo = 0; cfg.mtCzas = 0; cfg.netMode = "wifi"; cfg.ethMod = 0; cfg.ethSpi = 10; cfg.xfSpi = 20; cfg.logApiAuto = true; cfg.zasLora = true; cfg.logFlash = true; cfg.zewFlash = true; cfg.logFiltr = ""; cfg.mailSerwer = cfg.mailLogin = cfg.mailHaslo = cfg.mailDo = ""; cfg.mailOn = false; cfg.plytka = true; cfg.mailOkres = 7; cfg.mailAlarm = true; cfg.termZr = 0; cfg.termZal = 2; cfg.termWyl = 5; cfg.termPop = 0; cfg.termBrakMin = 30; cfg.termBrakZal = false; cfg.termNisko = false;
   cfg.mbOn = false; cfg.mbBaud = 9600; cfg.mbOdpyt = 30; cfg.mbWysyl = 15; cfg.termMb = 1; for (auto& m : cfg.mb) m = ""; cfg.strona = true; cfg.hop = 3; cfg.staIp = cfg.staMask = cfg.staGw = cfg.staDns = "";
   cfg.ethIp = cfg.ethMask = cfg.ethGw = cfg.ethDns = ""; cfg.fwOst = ""; cfg.picoId = ""; cfg.nazwa = MDNS_NAME; cfg.mqttProxy = false; cfg.logBezMqtt = true; cfg.logBezNoCh = false; cfg.mqttDown = false; cfg.wezelOk = false; cfg.apMqtt = cfg.apTls = cfg.apNtp = cfg.apMcast = false; cfg.apBroker = "loranet.pl:1883"; cfg.apWez = "";
   for (int i = 0; i < 5; i++) cfg.cmd[i] = CMD_DEF[i];
+  for (auto& k : cfg.krt) k = ""; cfg.loraAdr = ""; cfg.adrWymag = false;
   File f = fsP(SETTINGS_PATH).open(SETTINGS_PATH, "r");
   if (!f && malyOk) { f = LittleFS.open(SETTINGS_PATH, "r"); if (f) logText("[PICO] Ustawienia: brak na malym FS - odtworzone z kopii w duzym\n"); }
   if (!f) { logText("[PICO] Ustawienia: BRAK PLIKU - uzywam domyslnych\n"); tokUstaw(DEF_TOKEN); picoIdNowy(); return; }
@@ -3480,9 +3902,12 @@ void loadSettings() {
     else if (k == "v_kor") cfg.vKor = constrain(v.toFloat(), -1.0f, 1.0f);
     else if (k == "v_prog") cfg.vProg = constrain(v.toFloat(), 0.0f, 5.5f);
     else if (k == "ip_allow") cfg.ipAllow = v;
+    else if (k == "net_test") cfg.netTest = v;
+    else if (k == "pkg_key") cfg.pkgKlucz = v;
     else if (k == "dg_do") cfg.dgDo = strtoul(v.c_str(), nullptr, 10);
     else if (k == "mt_czas") cfg.mtCzas = strtoul(v.c_str(), nullptr, 10);
     else if (k == "eth_mod") cfg.ethMod = v.toInt() == 1 ? 1 : 0;
+    else if (k == "xf_spi") { int x = v.toInt(); cfg.xfSpi = (x == 4 || x == 10 || x == 30) ? x : 20; }
     else if (k == "eth_spi") { int x = v.toInt(); cfg.ethSpi = (x == 4 || x == 20 || x == 30) ? x : 10; }
     else if (k == "log_api_auto") cfg.logApiAuto = (v != "0");
     else if (k == "mqtt_proxy") cfg.mqttProxy = (v == "1");
@@ -3497,6 +3922,7 @@ void loadSettings() {
     else if (k == "ap_wez") cfg.apWez = v;
     else if (k == "zas_lora") cfg.zasLora = (v != "0");
     else if (k == "log_flash") cfg.logFlash = (v != "0");
+    else if (k == "zew_flash") cfg.zewFlash = (v != "0");
     else if (k == "log_filtr") cfg.logFiltr = v;
     else if (k == "mail_serwer") cfg.mailSerwer = v;
     else if (k == "mail_on") { cfg.mailOn = (v == "1"); mailOnJest = true; }
@@ -3533,6 +3959,9 @@ void loadSettings() {
     else if (k == "eth_gw") cfg.ethGw = v;
     else if (k == "eth_dns") cfg.ethDns = v;
     else if (k == "nazwa") { v.toLowerCase(); if (nazwaOk(v)) cfg.nazwa = v; }
+    else if (k.length() == 4 && k.startsWith("krt") && k[3] >= '0' && k[3] <= '7') cfg.krt[k[3] - '0'] = v;
+    else if (k == "lora_adr") cfg.loraAdr = v;
+    else if (k == "adr_wymag") cfg.adrWymag = v == "1";
     else for (int i = 0; i < 5; i++) if (k == CMD_KEYS[i] && v.length()) cfg.cmd[i] = v;
   }
   f.close();
@@ -3569,14 +3998,20 @@ bool saveSettings() {
            cfg.apSsid.c_str(), cfg.apPass.c_str(), cfg.tokSol.c_str(), cfg.tokHash.c_str(), cfg.tokSlabe ? 1 : 0, cfg.sta ? 1 : 0, cfg.staSsid.c_str(),
            cfg.staPass.c_str(), cfg.ch, cfg.senders.c_str(), cfg.logOn ? 1 : 0);
   for (int i = 0; i < 5; i++) apS(t, "%s=%s\n", CMD_KEYS[i], cfg.cmd[i].c_str());
+  for (int i = 0; i < 8; i++) apS(t, "krt%d=%s\n", i, cfg.krt[i].c_str());
+  apS(t, "lora_adr=%s\nadr_wymag=%d\n", cfg.loraAdr.c_str(), cfg.adrWymag ? 1 : 0);
   apS(t, "url=%s\n", cfg.url.c_str());
   apS(t, "brak_odp=%d\nrst_pin=%d\nrst_sek=%d\nrst_hi=%d\n", cfg.brakOdp, cfg.rstPin, cfg.rstSek, cfg.rstHigh ? 1 : 0);
   apS(t, "pm_time=%s\npm_czuw=%d\n", cfg.pmTime.c_str(), cfg.pmCzuw);
   apS(t, "v_kor=%.2f\nv_prog=%.2f\n", cfg.vKor, cfg.vProg);
   apS(t, "ip_allow=%s\n", cfg.ipAllow.c_str());
+  apS(t, "net_test=%s\n", cfg.netTest.c_str());
+  if (cfg.pkgKlucz.length()) apS(t, "pkg_key=%s\n", cfg.pkgKlucz.c_str());   // tylko w pliku ustawien - nigdy na stronie / w skrypcie
   apS(t, "dg_do=%lu\nmt_czas=%lu\n", (unsigned long)cfg.dgDo, (unsigned long)cfg.mtCzas);
   apS(t, "eth_spi=%d\n", cfg.ethSpi);
+  apS(t, "xf_spi=%d\n", cfg.xfSpi);
   apS(t, "eth_mod=%d\nlog_api_auto=%d\nzas_lora=%d\nlog_flash=%d\nstrona=%d\nhop=%d\n", cfg.ethMod, cfg.logApiAuto ? 1 : 0, cfg.zasLora ? 1 : 0, cfg.logFlash ? 1 : 0, cfg.strona ? 1 : 0, cfg.hop);
+  apS(t, "zew_flash=%d\n", cfg.zewFlash ? 1 : 0);
   t += "log_filtr="; t += cfg.logFiltr; t += "\n";
   apS(t, "mail_on=%d\nmail_serwer=%s\nmail_login=%s\nmail_haslo=%s\nmail_do=%s\n", cfg.mailOn ? 1 : 0, cfg.mailSerwer.c_str(), cfg.mailLogin.c_str(), cfg.mailHaslo.c_str(), cfg.mailDo.c_str());
   apS(t, "plytka=%d\nmail_okres=%d\nmail_alarm=%d\n", cfg.plytka ? 1 : 0, cfg.mailOkres, cfg.mailAlarm ? 1 : 0);
@@ -3601,10 +4036,10 @@ void handleSettingsGet() {      // hasel nie odsylamy
   server.send(200, "text/plain", String("ap_ssid=") + cfg.apSsid + "\nsta=" + (cfg.sta ? "1" : "0") +
               "\nsta_ssid=" + cfg.staSsid + "\nch=" + String(cfg.ch) + "\nsenders=" + cfg.senders + "\nurl=" + cfg.url + "\n" +
               CMD_KEYS[0] + "=" + cfg.cmd[0] + "\n" + CMD_KEYS[1] + "=" + cfg.cmd[1] + "\n" + CMD_KEYS[2] + "=" + cfg.cmd[2] +
-              "\n" + CMD_KEYS[3] + "=" + cfg.cmd[3] + "\n" + CMD_KEYS[4] + "=" + cfg.cmd[4] + "\n" +
+              "\n" + CMD_KEYS[3] + "=" + cfg.cmd[3] + "\n" + CMD_KEYS[4] + "=" + cfg.cmd[4] + "\n" + krtTxt() +
               "brak_odp=" + cfg.brakOdp + "\nrst_pin=" + cfg.rstPin + "\nrst_sek=" + cfg.rstSek + "\nrst_hi=" + (cfg.rstHigh ? "1" : "0") + "\n" +
               "pm_time=" + cfg.pmTime + "\npm_czuw=" + cfg.pmCzuw + "\npm_on=" + (pmActive() ? "1" : "0") + "\n" +
-              "v_kor=" + String(cfg.vKor, 2) + "\nv_prog=" + String(cfg.vProg, 2) + "\nip_allow=" + cfg.ipAllow + "\nnet_mode=" + cfg.netMode + "\neth_mod=" + String(cfg.ethMod) + "\neth_spi=" + String(cfg.ethSpi) + "\nlog_api_auto=" + (cfg.logApiAuto ? "1" : "0") + "\nzas_lora=" + (cfg.zasLora ? "1" : "0") + "\nlog_flash=" + (cfg.logFlash ? "1" : "0") + "\nlog_filtr=" + cfg.logFiltr + "\nmail_on=" + (cfg.mailOn ? "1" : "0") + "\nmail_serwer=" + cfg.mailSerwer + "\nmail_login=" + cfg.mailLogin + "\nmail_do=" + cfg.mailDo + "\nmail_haslo=" + (cfg.mailHaslo.length() ? "(ustawione)" : "") + "\nplytka=" + (cfg.plytka ? "1" : "0") + "\nmail_okres=" + String(cfg.mailOkres) + "\nmail_alarm=" + (cfg.mailAlarm ? "1" : "0") +
+              "v_kor=" + String(cfg.vKor, 2) + "\nv_prog=" + String(cfg.vProg, 2) + "\nip_allow=" + cfg.ipAllow + "\nnet_test=" + cfg.netTest + "\nnet_mode=" + cfg.netMode + "\neth_mod=" + String(cfg.ethMod) + "\nxf_spi=" + String(cfg.xfSpi) + "\neth_spi=" + String(cfg.ethSpi) + "\nlog_api_auto=" + (cfg.logApiAuto ? "1" : "0") + "\nzas_lora=" + (cfg.zasLora ? "1" : "0") + "\nlog_flash=" + (cfg.logFlash ? "1" : "0") + "\nzew_flash=" + (cfg.zewFlash ? "1" : "0") + "\nxf_txt=" + xfTxt() + "\nlog_filtr=" + cfg.logFiltr + "\nmail_on=" + (cfg.mailOn ? "1" : "0") + "\nmail_serwer=" + cfg.mailSerwer + "\nmail_login=" + cfg.mailLogin + "\nmail_do=" + cfg.mailDo + "\nmail_haslo=" + (cfg.mailHaslo.length() ? "(ustawione)" : "") + "\nplytka=" + (cfg.plytka ? "1" : "0") + "\nmail_okres=" + String(cfg.mailOkres) + "\nmail_alarm=" + (cfg.mailAlarm ? "1" : "0") +
          "\nterm_zr=" + String(cfg.termZr) + "\nterm_zal=" + String(cfg.termZal, 1) + "\nterm_wyl=" + String(cfg.termWyl, 1) + "\nterm_pop=" + String(cfg.termPop, 1) +
          "\nterm_brak_min=" + String(cfg.termBrakMin) + "\nterm_brak=" + (cfg.termBrakZal ? "1" : "0") + "\nterm_nisko=" + (cfg.termNisko ? "1" : "0") +
          "\nmb_on=" + (cfg.mbOn ? "1" : "0") + "\nmb_baud=" + String(cfg.mbBaud) + "\nmb_odpyt=" + String(cfg.mbOdpyt) + "\nmb_wysyl=" + String(cfg.mbWysyl) +
@@ -3614,6 +4049,15 @@ void handleSettingsGet() {      // hasel nie odsylamy
               "\nnazwa=" + cfg.nazwa + "\nmqtt_proxy=" + (cfg.mqttProxy ? "1" : "0") + "\nlog_noch_pomin=" + (cfg.logBezNoCh ? "1" : "0") + "\nmqtt_down=" + (cfg.mqttDown ? "1" : "0") + "\nlog_mqtt_pomin=" + (cfg.logBezMqtt ? "1" : "0") +
               "\nap_mqtt=" + (cfg.apMqtt ? "1" : "0") + "\nap_tls=" + (cfg.apTls ? "1" : "0") + "\nap_ntp=" + (cfg.apNtp ? "1" : "0") +
               "\nap_mcast=" + (cfg.apMcast ? "1" : "0") + "\nap_broker=" + cfg.apBroker + "\nipw=" + ipTxt(cfg.staIp, cfg.staMask, cfg.staGw, cfg.staDns) + "\nipe=" + ipTxt(cfg.ethIp, cfg.ethMask, cfg.ethGw, cfg.ethDns) + "\nport_wezla=" + brTxt() + "\n");
+}
+String krtTxt() { String t; for (int i = 0; i < 8; i++) t += "krt" + String(i) + "=" + cfg.krt[i] + "\n";
+  return t + "lora_adr=" + cfg.loraAdr + "\nadr_wymag=" + (cfg.adrWymag ? "1" : "0") + "\n"; }
+static bool komZastrzezona(const String& v) { for (auto k : STALE_KOM) if (v == k) return true; for (auto k : KRT_DEF) if (v == k) return true; return false; }
+String loraAdres() {                                   // adres LoRa: z ustawien, inaczej 4 ostatnie znaki numeru wezla (jak krotka nazwa w Meshtastic)
+  if (cfg.loraAdr.length()) return cfg.loraAdr;
+  static uint32_t ost = 0; if (logNodeNum) ost = logNodeNum;
+  if (!ost) return cfg.nazwa;
+  char h[6]; snprintf(h, sizeof(h), "%04lx", (unsigned long)(ost & 0xFFFF)); return h;
 }
 bool nazwaOk(const String& v) {                       // nazwa w sieci: male litery, cyfry, myslnik; 1-24 znaki; nie zaczyna/konczy sie myslnikiem
   if (v.length() < 1 || v.length() > 24 || v[0] == '-' || v[v.length() - 1] == '-') return false;
@@ -3660,6 +4104,7 @@ void handleSettingsPost() {
   if (server.hasArg("v_kor"))    { String t = server.arg("v_kor"); t.replace(",", "."); n.vKor = t.toFloat(); }
   if (server.hasArg("net_mode")) n.netMode = server.arg("net_mode");
   if (server.hasArg("eth_mod"))  n.ethMod = server.arg("eth_mod") == "1" ? 1 : 0;
+  if (server.hasArg("xf_spi"))   { int x = server.arg("xf_spi").toInt(); n.xfSpi = (x == 4 || x == 10 || x == 30) ? x : 20; }
   if (server.hasArg("eth_spi"))  { int x = server.arg("eth_spi").toInt(); n.ethSpi = (x == 4 || x == 20 || x == 30) ? x : 10; }
   if (server.hasArg("log_api_auto")) n.logApiAuto = server.arg("log_api_auto") != "0";
   if (server.hasArg("mqtt_proxy")) n.mqttProxy = server.arg("mqtt_proxy") == "1";
@@ -3673,6 +4118,7 @@ void handleSettingsPost() {
   if (server.hasArg("ap_broker")) { n.apBroker = server.arg("ap_broker"); n.apBroker.trim(); }
   if (server.hasArg("zas_lora")) n.zasLora = server.arg("zas_lora") != "0";
   if (server.hasArg("log_flash")) n.logFlash = server.arg("log_flash") != "0";
+  if (server.hasArg("zew_flash")) n.zewFlash = server.arg("zew_flash") != "0";
   if (server.hasArg("log_filtr")) { n.logFiltr = server.arg("log_filtr"); n.logFiltr.trim(); if (n.logFiltr.length() > 200) n.logFiltr = n.logFiltr.substring(0, 200); }
   if (server.hasArg("mail_serwer")) { n.mailSerwer = server.arg("mail_serwer"); n.mailSerwer.trim(); }
   if (server.hasArg("mail_login"))  { n.mailLogin = server.arg("mail_login"); n.mailLogin.trim(); }
@@ -3706,6 +4152,7 @@ void handleSettingsPost() {
   if (server.hasArg("eth_dns"))  { n.ethDns = server.arg("eth_dns"); n.ethDns.trim(); }
   if (server.hasArg("nazwa"))    { n.nazwa = server.arg("nazwa"); n.nazwa.trim(); n.nazwa.toLowerCase(); if (!n.nazwa.length()) n.nazwa = MDNS_NAME; }
   if (server.hasArg("ip_allow")) { n.ipAllow = server.arg("ip_allow"); n.ipAllow.replace(" ", ""); }
+  if (server.hasArg("net_test")) { n.netTest = server.arg("net_test"); n.netTest.trim(); }
   if (server.hasArg("v_prog"))   { String t = server.arg("v_prog"); t.replace(",", "."); n.vProg = t.toFloat(); }
   bool pwSet = server.hasArg("port_wezla"), pwBad = false; uint32_t pwSek = 0;   // port wezla 4403 (bez zapisu do pliku)
   if (pwSet) pwBad = !brCzas(server.arg("port_wezla"), pwSek);
@@ -3714,6 +4161,9 @@ void handleSettingsPost() {
   if (server.hasArg("ipe") && !ipLoraParse(server.arg("ipe"), n.ethIp, n.ethMask, n.ethGw, n.ethDns)) ipErr = "IPE";
   for (int i = 0; i < 5; i++)
     if (server.hasArg(CMD_KEYS[i]) && server.arg(CMD_KEYS[i]).length()) { n.cmd[i] = server.arg(CMD_KEYS[i]); n.cmd[i].trim(); n.cmd[i].toUpperCase(); }
+  for (int i = 0; i < 8; i++) { String a = "krt" + String(i); if (server.hasArg(a)) { n.krt[i] = server.arg(a); n.krt[i].trim(); n.krt[i].toUpperCase(); } }
+  if (server.hasArg("lora_adr")) { n.loraAdr = server.arg("lora_adr"); n.loraAdr.trim(); n.loraAdr.toLowerCase(); }
+  if (server.hasArg("adr_wymag")) n.adrWymag = server.arg("adr_wymag") == "1";
   String err;
   if (pwBad) err = "PORT_WEZLA: 0 (wylaczony) albo czas np. 30m, 2h, 1d (max 7d)";
   else if (ipErr.length()) err = ipErr + ": podaj ip/maska,brama[,dns] np. 192.168.1.40/24,192.168.1.1 albo - (DHCP)";
@@ -3722,6 +4172,8 @@ void handleSettingsPost() {
   else if (n.apPass == DEF_AP_PASS || n.apPass.length() < 12) err = "Haslo AP: min. 12 znakow i inne niz domyslne";
   else if (tokErr.length()) err = tokErr;
   else if (n.ipAllow.length() > 120) err = "Dozwolone IP: max 120 znakow";
+  else if (n.netTest.length() > 63 || [&]() { for (char ch : n.netTest) if (!isalnum((unsigned char)ch) && ch != '.' && ch != '-') return true; return false; }())
+    err = "Sprawdzanie internetu: nazwa (np. google.com), max 63 znaki, tylko litery, cyfry, kropka i myslnik; puste = wylaczone";
   else if (n.netMode != "wifi" && n.netMode != "brak" && n.netMode != "eth" && n.netMode != "oba") err = "Tryb sieci: wifi, eth, oba albo brak";
   else if (!staIpOk(n.staIp, n.staMask, n.staGw, n.staDns)) err = "Staly adres Wi-Fi (STA): podaj poprawne IP, maske i brame (DNS opcjonalnie), albo zostaw IP puste (DHCP)";
   else if (!staIpOk(n.ethIp, n.ethMask, n.ethGw, n.ethDns)) err = "Staly adres Ethernet: podaj poprawne IP, maske i brame (DNS opcjonalnie), albo zostaw IP puste (DHCP)";
@@ -3753,7 +4205,7 @@ void handleSettingsPost() {
   else if (n.termZr && (n.termBrakMin < 1 || n.termBrakMin > 1440)) err = "Termostat: brak odczytu po 1-1440 min";
   else if (n.termPop < -20 || n.termPop > 20) err = "Termostat: poprawka czujnika Pico -20..20 C";
   else if (n.termZr && n.rstPin == TERM_PIN) err = "Termostat uzywa GP15 - pin resetu wezla ustaw na inny (np. GP22)";
-  else if (n.mailOkres != 0 && n.mailOkres != 1 && n.mailOkres != 7 && n.mailOkres != -1) err = "Komplet logow mailem: 7 (co tydzien), 1 (codziennie), 0 (tylko po restarcie wezla) albo -1 (tylko na zadanie)";
+  else if (n.mailOkres != 0 && n.mailOkres != 1 && n.mailOkres != 7 && n.mailOkres != -1 && n.mailOkres != -2) err = "Komplet logow mailem: 7 (co tydzien), 1 (codziennie), 0 (tylko po restarcie wezla), -2 (bez kompletow, tylko przyrost) albo -1 (tylko na zadanie)";
   else if (n.mailLogin.length() > 100 || n.mailHaslo.length() > 100) err = "Login i haslo maila: max 100 znakow";
   else if (n.mailDo.length() > 150 || (n.mailDo.length() && n.mailDo.indexOf('@') < 1)) err = "Odbiorca maila: adres e-mail (kilka po przecinku), max 150 znakow";
   else if (n.mailOn && !n.mailSerwer.length()) err = "Mail wlaczony: brak serwera SMTP (np. smtp.gmail.com) - uzupelnij albo wylacz modul maila";
@@ -3770,11 +4222,18 @@ void handleSettingsPost() {
   for (int i = 0; i < 5 && !err.length(); i++) {
     if (n.cmd[i].length() < 3 || n.cmd[i].length() > 20 || n.cmd[i].indexOf(' ') >= 0 ||
         n.cmd[i].indexOf(':') >= 0 || n.cmd[i].indexOf('=') >= 0) err = "Komenda: 3-20 znakow, bez spacji, ':' i '='";
-    if (n.cmd[i] == "HELP" || n.cmd[i] == "WERSJE" || n.cmd[i] == "AKTUALIZUJ_INTERNET" || n.cmd[i] == "USPIJ_POWMAN" ||
-        n.cmd[i] == "RESTART_PICO" || n.cmd[i] == "DOWNGRADE" || n.cmd[i] == "PORT_WEZLA" || n.cmd[i] == "SOL" || n.cmd[i] == "STRONA" || n.cmd[i] == "ZASOBY" || n.cmd[i] == "INNA_PLYTKA" || n.cmd[i] == "WYSLIJ_LOGI" || n.cmd[i] == "TERMOSTAT" || n.cmd[i] == "USUN_PAKIET" || n.cmd[i] == "MODBUS")
-      err = "Nazwy HELP, WERSJE, AKTUALIZUJ_INTERNET, USPIJ_POWMAN, RESTART_PICO, DOWNGRADE, PORT_WEZLA, SOL, STRONA, ZASOBY, INNA_PLYTKA, WYSLIJ_LOGI, TERMOSTAT, USUN_PAKIET i MODBUS sa zarezerwowane";
+    if (komZastrzezona(n.cmd[i])) err = "Komenda " + n.cmd[i] + ": nazwa zastrzezona (komenda o stalej nazwie albo domyslna nazwa komendy krytycznej)";
     for (int j = 0; j < i; j++) if (n.cmd[i] == n.cmd[j]) err = "Komendy musza byc rozne";
   }
+  for (int i = 0; i < 8 && !err.length(); i++) {          // nazwy komend krytycznych: puste = domyslna
+    const String& k = n.krt[i]; if (!k.length()) continue;
+    bool zn = k.length() >= 3 && k.length() <= 20; for (char c : k) if (!isalnum((uint8_t)c) && c != '_') zn = false;
+    if (!zn) err = String("Nazwa zamiast ") + KRT_DEF[i] + ": 3-20 znakow, tylko litery A-Z, cyfry i _";
+    else if (komZastrzezona(k)) err = String("Nazwa zamiast ") + KRT_DEF[i] + ": " + k + " jest zastrzezona";
+    for (int j = 0; j < 5 && !err.length(); j++) if (k == n.cmd[j]) err = "Nazwa " + k + " jest juz uzyta";
+    for (int j = 0; j < i && !err.length(); j++) if (k == n.krt[j]) err = "Nazwa " + k + " jest juz uzyta";
+  }
+  if (!err.length() && n.loraAdr.length() && !nazwaOk(n.loraAdr)) err = "Adres LoRa: jak nazwa Pico - male litery a-z, cyfry, myslnik (puste = nazwa Pico)";
   if (!err.length() && n.apMqtt && (!n.apBroker.length() || n.apBroker.length() > 63 || n.apBroker.indexOf(' ') >= 0)) err = "Broker dla wezlow w AP: podaj adres, np. loranet.pl:1883";
   if (!err.length() && !nazwaOk(n.nazwa)) err = "Nazwa Pico: 1-24 znaki, tylko male litery a-z, cyfry i myslnik (nie na poczatku ani na koncu), np. dach-dom";
   if (err.length()) { server.send(400, "text/plain", err); return; }
@@ -3786,8 +4245,15 @@ void handleSettingsPost() {
   bool hasloZm = n.tokHash != cfg.tokHash;
   if (hasloZm) { sesjeKasuj(); logf("[AUDYT] %s %s ZMIANA HASLA STRONY\n", klientIp().c_str(), audKto.c_str()); }
   String pref = hasloZm ? "HASLO STRONY ZMIENIONE - wszyscy zostali wylogowani, zaloguj sie NOWYM haslem.\n\n" : "";
+  bool staryXf = cfg.zewFlash; int staryXfSpi = cfg.xfSpi;
   cfg = n;
   if (!saveSettings()) { server.send(500, "text/plain", "Blad zapisu"); return; }
+  if (staryXfSpi != cfg.xfSpi && (upActive || fwState == 1)) { xfZegar(); pref += "Zewnetrzny flash: nowa predkosc SPI bez testu (trwa odbior/wgrywanie)\n\n"; }
+  else if (staryXfSpi != cfg.xfSpi) {                  // nowa predkosc SPI: od razu wykrycie i test (bez restartu Pico)
+    logf("[PICO] Zewnetrzny flash: SPI %d MHz - test\n", cfg.xfSpi);
+    pref += xfTestReczny() + "\n\n";
+  }
+  if (staryXf != cfg.zewFlash && !(upActive || fwState == 1)) xfUstaw("ustawienia");   // w trakcie wgrywania - po restarcie Pico
   if (pwSet) brWlacz(pwSek, "strona/skrypt z " + klientIp());
   if (!wifiZmiana) {                                   // bez zmian Wi-Fi: zmiany dzialaja od razu, bez restartu Pico
     if (staryPin != cfg.rstPin) { if (staryPin >= 0) pinMode(staryPin, INPUT); rstPinIdle(); }
@@ -3931,11 +4397,18 @@ static int lzGunzip(LzIn& in, uint8_t* out) {
 // do zapasu NL_REZERWA; najstarsze kawalki usuwane, gdy brak miejsca (takze przed przyjeciem pakietu firmware).
 // Zdarzenia Pico: /zd_a.txt + /zd_b.txt (2 x 32 KB) - krytyczne, nigdy nie usuwane dla pakietow.
 // Zapis nigdy w trakcie odbioru pakietu / flashowania / konfiguracji (zapis na flash wstrzymuje oba rdzenie).
-static const uint32_t NL_REZERWA = 256 * 1024;        // wolne miejsce, ktorego logi wezla nie zajmuja
+static const uint32_t NL_REZERWA_WEW = 256 * 1024;    // wolne miejsce, ktorego logi wezla nie zajmuja (flash wewnetrzny)
+// Gdzie leza logi wezla (od 0.60): flash wewnetrzny (LittleFS) albo zewnetrzny W25Q (XfFS), gdy jest aktywny.
+extern FS XfFS;
+static FS* nlFs = &LittleFS;
+static void mailZapiszStan();
+static uint32_t nlRezerwa() { return nlFs == &LittleFS ? NL_REZERWA_WEW : 512 * 1024; }   // od 0.80: na ukladzie 512 KB (bylo 64 KB) - LittleFS przy prawie pelnym ukladzie zwalnia zapis
+#define NL_REZERWA nlRezerwa()
 static const uint32_t NL_KAWALEK = 32000;             // tekst na jeden plik .gz
 const char* ZD_A = "/zd_a.txt";                      // zdarzenia Pico: biezacy
 const char* ZD_B = "/zd_b.txt";                      // poprzedni
 static uint32_t nlFirst = 0, nlNext = 0, nlBytes = 0; // pliki /nl/<nr>.gz: najstarszy, nastepny numer, suma rozmiarow
+uint32_t nlRozmiar() { return nlBytes; }
 static uint32_t mailNr = 0;                           // logi mailem: pierwszy niewyslany kawalek /nl/<nr>.gz
 static uint32_t mailStartMs = 0;                      // restart wezla -> komplet logow mailem (po 2 min)
 bool mailWl() { return cfg.mailOn && cfg.mailSerwer.length() && cfg.mailLogin.length() && cfg.mailDo.length(); }
@@ -3944,9 +4417,9 @@ static uint32_t flogSaved = 0, flogLastMs = 0;
 static void nlNazwa(char* b, uint32_t nr) { snprintf(b, 24, "/nl/%08lu.gz", (unsigned long)nr); }
 void nlInit() {                                       // po zamontowaniu LittleFS: odczytaj zakres plikow
   LittleFS.remove("/log_a.txt"); LittleFS.remove("/log_b.txt");   // format do 0.41 (tekst) - niepotrzebny
-  LittleFS.mkdir("/nl");
+  nlFs->mkdir("/nl");
   nlFirst = 0xFFFFFFFF; nlNext = 0; nlBytes = 0;
-  Dir d = LittleFS.openDir("/nl");
+  Dir d = nlFs->openDir("/nl");
   while (d.next()) {
     uint32_t nr = strtoul(d.fileName().c_str(), nullptr, 10);
     if (nr < nlFirst) nlFirst = nr;
@@ -3955,25 +4428,83 @@ void nlInit() {                                       // po zamontowaniu LittleF
   }
   if (nlFirst == 0xFFFFFFFF) nlFirst = nlNext;
 }
+static uint32_t nlWolne() { FSInfo fi; if (!nlFs->info(fi)) return 0; return (uint32_t)(fi.totalBytes - fi.usedBytes); }   // miejsce na logi wezla (pelny przeglad FS)
+// od 0.84: spis wolnego miejsca w RAM - jeden przeglad FS (kalibracja), potem doliczanie/odejmowanie przy zapisie i usuwaniu
+// kawalkow logu. Kalibracja: po starcie, po zmianie pakietow i co godzine, tylko w spokojnej chwili (bez odbioru/wgrywania).
+// Po zaniku zasilania nic nie trzeba odtwarzac - spis liczy sie od nowa jednym przegladem.
+static uint32_t nlKalWolne = 0, nlKalMs = 0, nlKalGen = 0; static int32_t nlDelta = 0; static bool nlKalOk = false;
+static inline uint32_t blokiB(uint32_t z) { return (z + 4095) / 4096 * 4096; }   // plik zajmuje pelne bloki 4 KB
+static volatile uint32_t xfKarmDo = 0;               // koniec okna karmienia watchdoga przy przegladzie ukladu (0 = brak)
+static void nlKalibruj() {
+  rp2040.wdt_reset(); uint32_t t0 = millis();
+  xfKarmDo = (millis() + 30000UL) | 1;                 // przeglad ukladu: watchdog karmiony z odczytu (najwyzej 30 s)
+  nlKalWolne = nlWolne();
+  xfKarmDo = 0; rp2040.wdt_reset();
+  nlDelta = 0; nlKalOk = true; nlKalMs = millis() | 1; nlKalGen = pklGen;
+  uint32_t ms = millis() - t0;
+  if (ms > 3000) { static uint32_t ostMs = 0; if (!ostMs || millis() - ostMs > 86400000UL) { ostMs = millis() | 1;
+    logf("[PICO] Spis miejsca na logi: przeglad flasha trwal %lu ms (duzy albo wolny uklad) - dziala, ale strona moze wtedy chwile czekac\n", (unsigned long)ms); } }
+}
+static uint32_t nlWolneSzac() {
+  if (!nlKalOk) nlKalibruj();
+  int64_t w = (int64_t)nlKalWolne + nlDelta; return w < 0 ? 0 : (uint32_t)w;
+}
 static void nlUsunNajstarszy() {
   char fn[24]; nlNazwa(fn, nlFirst);
-  File f = LittleFS.open(fn, "r"); if (f) { uint32_t z = f.size(); f.close(); nlBytes = nlBytes > z ? nlBytes - z : 0; }
-  LittleFS.remove(fn);
+  File f = nlFs->open(fn, "r"); uint32_t z = 0; if (f) { z = f.size(); f.close(); nlBytes = nlBytes > z ? nlBytes - z : 0; }
+  if (nlFs->remove(fn) && z) nlDelta += blokiB(z);
   if (mailWl() && nlFirst >= mailNr) {                 // kawalek, ktory nie poszedl mailem
     static uint32_t ost = 0;
     if (!ost || millis() - ost > 3600000UL) { ost = millis() | 1; logText("[MAIL] UWAGA: usuniety najstarszy kawalek logu wezla, ktory nie zostal wyslany mailem\n"); }
   }
   nlFirst++;
 }
-static uint32_t fsWolne() { FSInfo fi; LittleFS.info(fi); return (uint32_t)(fi.totalBytes - fi.usedBytes); }
-// Zwolnij miejsce (pakiet firmware): usuwa najstarsze logi wezla, az wolne >= potrzeba. Zdarzenia i starty zostaja.
-void logZwolnij(uint32_t potrzeba) {                  // szybko: pelne liczenie wolnego miejsca (przeglad calego LittleFS) co 16 plikow, nie po kazdym
-  uint32_t ile = 0, wolne = fsWolne(), t0 = millis();
-  while (nlFirst < nlNext && wolne < potrzeba) {
-    uint32_t przed = nlBytes; nlUsunNajstarszy(); ile++; wolne += przed - nlBytes;
-    if (!(ile & 15)) { wolne = fsWolne(); rp2040.wdt_reset(); }
+static uint32_t fsWolne() { FSInfo fi; lfsInfo(fi); return (uint32_t)(fi.totalBytes - fi.usedBytes); }
+// Zmiana miejsca logow wezla (wlaczenie / wylaczenie zewnetrznego flasha). Numeracja kawalkow ciagla (mail).
+// Przejscie na zewnetrzny: stare logi z flasha wewnetrznego sa usuwane (miejsce na pakiet firmware).
+void nlPrzelacz(bool naXf) {
+  FS* nowy = naXf ? &XfFS : &LittleFS;
+  if (nowy == nlFs) return;
+  nlKalOk = false;                                     // inny FS - spis od nowa
+  if (fsReady && !naXf && nlFs == &XfFS) flushLogToFlash("logi na flash wewnetrzny");   // bufor RAM zapisany jeszcze na uklad (na wewnetrzny - nie: trafi od razu na uklad)
+  uint32_t sFirst = nlFirst, sNext = nlNext;
+  FS* stary = nlFs; nlFs = nowy; nlInit();
+  struct ZapiszMail { ~ZapiszMail() { mailZapiszStan(); } } zm;   // stan wysylki mailem w nowym miejscu logow
+  if (nlNext < sNext) {                               // w nowym miejscu starsze kawalki (zostaja) albo pusto: numeracja dalej
+    if (nlFirst >= nlNext) nlFirst = sNext;
+    nlNext = sNext;
   }
-  if (ile) { wolne = fsWolne(); logf("[PICO] Logi wezla: zwalnianie miejsca %lu ms\n", (unsigned long)(millis() - t0)); }
+  uint32_t kop = 0, kopKb = 0;
+  if (stary == &LittleFS && naXf && sNext > sFirst) { // najnowsze logi z flasha wewnetrznego (do 256 KB) przenies na uklad
+    uint32_t od = sNext, suma = 0; char fn[24];
+    while (od > sFirst) {
+      nlNazwa(fn, od - 1); File f = LittleFS.open(fn, "r"); uint32_t z = f ? f.size() : 0; if (f) f.close();
+      if (suma + z > 256UL * 1024) break; suma += z; od--;
+    }
+    static uint8_t b[1024];
+    for (uint32_t nr = od; nr < sNext; nr++) {
+      nlNazwa(fn, nr); File a = LittleFS.open(fn, "r"); if (!a) continue;
+      File c = XfFS.open(fn, "w"); bool ok = (bool)c; uint32_t z = 0;
+      int n; while (ok && (n = a.read(b, sizeof(b))) > 0) { ok = c.write(b, n) == (size_t)n; z += n; }
+      a.close(); if (c) c.close();
+      if (!ok) { XfFS.remove(fn); continue; }
+      nlBytes += z; kop++; kopKb += z; if (nr < nlFirst) nlFirst = nr; rp2040.wdt_reset();
+    }
+    kopKb /= 1024;
+    Dir d; String n[16]; int k;
+    do { k = 0; d = LittleFS.openDir("/nl"); while (k < 16 && d.next()) n[k++] = "/nl/" + d.fileName(); for (int q = 0; q < k; q++) LittleFS.remove(n[q]); rp2040.wdt_reset(); } while (k == 16);
+  }
+  if (mailNr < nlFirst) mailNr = nlFirst;
+  if (naXf) logf("[PICO] Logi wezla: zapis na zewnetrzny flash%s\n", kop ? (String(" (z flasha wewnetrznego przeniesiono najnowsze ") + kop + " kawalkow, " + kopKb + " KB; starsze usuniete)").c_str() : "");
+  else logText("[PICO] Logi wezla: zapis na flash wewnetrzny (zewnetrzny niedostepny albo wylaczony)\n");
+}
+// Zwolnij miejsce (pakiet firmware): usuwa najstarsze logi wezla, az wolne >= potrzeba. Zdarzenia i starty zostaja.
+void logZwolnij(uint32_t potrzeba, FS* gdzie) {       // szybko: pelne liczenie wolnego miejsca (przeglad calego FS) co 16 plikow, nie po kazdym
+  if (nlFs != gdzie) return;                          // logi wezla leza gdzie indziej - nic do zwolnienia
+  nlKalibruj();                                       // przed pakietem: dokladnie (jeden przeglad), dalej ze spisu
+  uint32_t ile = 0, t0 = millis();
+  while (nlFirst < nlNext && nlWolneSzac() < potrzeba) { nlUsunNajstarszy(); ile++; rp2040.wdt_reset(); }
+  if (ile) { logf("[PICO] Logi wezla: zwalnianie miejsca %lu ms\n", (unsigned long)(millis() - t0)); }
   if (ile) logf("[PICO] Logi wezla: usunieto %lu najstarszych kawalkow na pakiet (zostalo %lu KB)\n", (unsigned long)ile, (unsigned long)(nlBytes / 1024));
 }
 static bool nlFiltr(const char* l, size_t n) {         // linia zawiera ktorys fragment z ustawienia "Filtr logow"
@@ -3990,6 +4521,7 @@ static bool nlFiltr(const char* l, size_t n) {         // linia zawiera ktorys f
 }
 void zdFlushPub();
 static void lzDoPliku(const uint8_t* b, int n, void* ctx) { ((File*)ctx)->write(b, n); }
+static uint32_t zdOdMaila = 0;                        // od 0.82: bajty zdarzen Pico zapisane od ostatniego maila z logami (mail, zanim rotacja je usunie)
 static void zdFlush() {                               // zdarzenia Pico do /zd_a.txt (krytyczne, male)
   if (c1Cichy()) return;                               // rdzen 1 nie odpowiada - zapis na flash zablokowalby rdzen 0
   static bool naglowek = false;
@@ -4008,7 +4540,7 @@ static void zdFlush() {                               // zdarzenia Pico do /zd_a
                      int hl = snprintf(h, sizeof(h), "\n===== ZDARZENIA PICO - start %s (%s), wersja %s =====\n", now, bootReason, PICO_VERSION);
                      ok = a.write((const uint8_t*)h, hl) == (size_t)hl; if (ok) naglowek = true; }
     if (ok) ok = a.write((const uint8_t*)t, n) == n;   // zapis nieudany (brak miejsca) - wpisy zostaja w RAM do nastepnej proby
-    if (ok) plogSaved = tot;
+    if (ok) { plogSaved = tot; zdOdMaila += n; }
     size_t sz = a.size(); a.close();
     if (!ok) zdBlad++;
     if (sz > (malyOk ? 12288u : 32768u) || !ok) { fsP(ZD_B).remove(ZD_B); fsP(ZD_A).rename(ZD_A, ZD_B); }   // maly FS: 2 x 12 KB, zapas miejsca
@@ -4021,7 +4553,8 @@ void flushLogToFlash(const char* powod, bool wymus) {
   if (!fsReady) return;
   flogLastMs = millis();
   zdFlush();
-  if (!cfg.logFlash || (brActive && !wymus)) { flogSaved = logTotal; return; }  // opcja: logi wezla tylko w RAM; sesja 4403: logi tylko na stronie (luka na flashu)
+  if (!cfg.logFlash || (brActive && !wymus)) { flogSaved = logTotal; return; }
+  if (lfsZajety() && nlFs == &LittleFS) return;        // logi wezla na tym samym LittleFS co czytany pakiet - zapis po wgrywaniu (log zostaje w RAM)  // opcja: logi wezla tylko w RAM; sesja 4403: logi tylko na stronie (luka na flashu)
   char* t = (char*)malloc(NL_KAWALEK + 200);
   uint16_t* hash = (uint16_t*)malloc((1 << LZ_HASH_BITS) * sizeof(uint16_t));
   for (int kaw = 0; t && hash && kaw < 4; kaw++) {     // najwyzej 4 kawalki naraz (96 KB bufora)
@@ -4047,29 +4580,35 @@ void flushLogToFlash(const char* powod, bool wymus) {
     }
     flogSaved += uzyte;
     uint32_t potrzeba = NL_REZERWA + w / 2 + 8192;
-    while (nlFirst < nlNext && fsWolne() < potrzeba) nlUsunNajstarszy();
-    if (fsWolne() < potrzeba) {
+    // od 0.83: wolne miejsce liczone raz na zapis (przeglad ukladu trwa), potem doliczane/odejmowane - wczesniej przeglad
+    // przy kazdym usunietym kawalku: rotacja kilkuset KB na ukladzie konczyla sie watchdogiem
+    while (nlFirst < nlNext && nlWolneSzac() < potrzeba) { nlUsunNajstarszy(); rp2040.wdt_reset(); }
+    { static uint32_t wymKalMs = 0;                       // spis mowi "brak" - dokladny przeglad, najwyzej raz na minute (pelny flash: nie w kolko)
+      if (nlWolneSzac() < potrzeba && (!wymKalMs || millis() - wymKalMs > 60000UL)) { wymKalMs = millis() | 1; nlKalibruj(); } }
+    if (nlWolneSzac() < potrzeba) {
       static uint32_t brakMs = 0;
       if (!brakMs || millis() - brakMs > 3600000UL) { brakMs = millis() | 1; logText("[PICO] Logi wezla: brak miejsca we flashu - kawalek pominiety\n"); }
       break;
     }
     char fn[24]; nlNazwa(fn, nlNext);
-    File o = LittleFS.open(fn, "w"); if (!o) break;
+    File o = nlFs->open(fn, "w"); if (!o) break;
     uint32_t gz = lzGzip((const uint8_t*)t, w, hash, lzDoPliku, &o, crc32Calc(0xFFFFFFFF, (const uint8_t*)t, w));
     o.close(); nlNext++; nlBytes += gz; nlRawSesja += w; nlGzSesja += gz;
+    nlDelta -= blokiB(gz);                               // od 0.84: spis miejsca
     if (tot - flogSaved < (okres ? NL_KAWALEK : 1024)) break;   // reszta poczeka (zapis okresowy: tylko pelne kawalki - bez malych plikow po 1-2 KB)
     rp2040.wdt_reset();
   }
   free(t); free(hash);
 }
 void zdFlushPub() { if (fsReady) zdFlush(); }
+static uint32_t nlWolneMail();
 String logiFlashTxt() {                               // pasek stanu: ile logu wezla we flashu i na ile godzin
   if (!cfg.logFlash) return " | logi wezla: tylko RAM";
   String t = " | logi wezla flash: " + String(nlBytes / 1024) + " KB";
   uint32_t up = millis() / 1000;
   if (nlGzSesja > 16384 && up > 1800) {
     float kbh = (float)nlGzSesja / 1024.0f / (up / 3600.0f);
-    uint32_t wolneNaLogi = fsWolne() > NL_REZERWA ? fsWolne() - NL_REZERWA : 0;
+    uint32_t nw = nlWolneMail(), wolneNaLogi = nw > NL_REZERWA ? nw - NL_REZERWA : 0;   // od 0.83: z pamieci (co 60 s), nie przy kazdym zapytaniu strony
     t += " (~" + String(nlBytes / 1024.0f / kbh, 1) + " h, miejsce na ~" + String((nlBytes + wolneNaLogi) / 1024.0f / kbh, 1) + " h, kompresja " +
          String(nlRawSesja / (float)nlGzSesja, 1) + "x)";
   }
@@ -4110,7 +4649,8 @@ void handleDownloadScript() {
   for (size_t o = 0; o < len; o += 2048) { server.sendContent((const char*)SKRYPT_PY_GZ + o, len - o < 2048 ? len - o : 2048); rp2040.wdt_reset(); }
   logText("[PICO] Pobrano skrypt wyslij_firmware.py " SKRYPT_PY_WERSJA "\n");
 }
-void handleDownloadBoot() {                         // dwa ostatnie starty wezla: najpierw ostatni
+void handleDownloadBoot() {
+  if (lfsZajety()) { server.sendHeader("Connection", "close"); server.send(409, "text/plain; charset=utf-8", "Trwa wgrywanie z flasha Pico - pobierz po zakonczeniu"); return; }   // od 0.75                         // dwa ostatnie starty wezla: najpierw ostatni
   server.sendHeader("Content-Disposition", "attachment; filename=\"pico_starty_wezla.txt\"");
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server.send(200, "text/plain; charset=utf-8", "");
@@ -4125,7 +4665,8 @@ void handleDownloadBoot() {                         // dwa ostatnie starty wezla
   server.sendContent("");
 }
 void handleDownload();
-void handleDownloadFlash() {                        // strona: caly log wezla - RAM dopisany do flasha, potem rozpakowane .txt
+void handleDownloadFlash() {
+  if (lfsZajety()) { server.sendHeader("Connection", "close"); server.send(409, "text/plain; charset=utf-8", "Trwa wgrywanie z flasha Pico - pobierz po zakonczeniu"); return; }   // od 0.75                        // strona: caly log wezla - RAM dopisany do flasha, potem rozpakowane .txt
   if (!cfg.logFlash || !fsReady) { handleDownload(); return; }   // logi tylko w RAM
   flushLogToFlash("pobranie");
   server.sendHeader("Content-Disposition", "attachment; filename=\"pico_log_wezla.txt\"");
@@ -4137,7 +4678,7 @@ void handleDownloadFlash() {                        // strona: caly log wezla - 
   auto rdF = [](void* c) -> int { Rd* q = (Rd*)c; if (q->p >= q->n) { q->n = q->f->read(rb, sizeof(rb)); q->p = 0; if (q->n <= 0) return -1; } return rb[q->p++]; };
   for (uint32_t nr = nlFirst; nr < nlNext; nr++) {
     char fn[24]; nlNazwa(fn, nr);
-    File f = LittleFS.open(fn, "r"); if (!f) continue;
+    File f = nlFs->open(fn, "r"); if (!f) continue;
     r.f = &f; r.n = 0; r.p = 0;
     LzIn in; in.rd = rdF; in.ctx = &r;
     int n; while ((n = lzGunzip(in, out)) >= 0) { server.sendContent((const char*)out, n); rp2040.wdt_reset(); }
@@ -4148,7 +4689,8 @@ void handleDownloadFlash() {                        // strona: caly log wezla - 
   zasPauza = millis();
 }
 static uint32_t mailZip(B64& b, uint32_t od, uint32_t doNr);
-void handleDownloadFlashZip() {                     // strona: caly log wezla jako ZIP z gotowych kawalkow .gz (bez rozpakowywania - ok. 5x mniej danych)
+void handleDownloadFlashZip() {
+  if (lfsZajety()) { server.sendHeader("Connection", "close"); server.send(409, "text/plain; charset=utf-8", "Trwa wgrywanie z flasha Pico - pobierz po zakonczeniu"); return; }   // od 0.75                     // strona: caly log wezla jako ZIP z gotowych kawalkow .gz (bez rozpakowywania - ok. 5x mniej danych)
   if (!cfg.logFlash || !fsReady) { handleDownload(); return; }
   flushLogToFlash("pobranie");
   char nm[64], dt[24]; nowStr(dt, sizeof(dt));
@@ -4163,7 +4705,8 @@ void handleDownloadFlashZip() {                     // strona: caly log wezla ja
   server.sendContent("");
   zasPauza = millis();
 }
-void handleDownloadFlashGz() {                      // skrypt: surowe .gz (kolejne czlony gzip) - rozpakowuje skrypt
+void handleDownloadFlashGz() {
+  if (lfsZajety()) { server.sendHeader("Connection", "close"); server.send(409, "text/plain; charset=utf-8", "Trwa wgrywanie z flasha Pico - pobierz po zakonczeniu"); return; }   // od 0.75                      // skrypt: surowe .gz (kolejne czlony gzip) - rozpakowuje skrypt
   if (!cfg.logFlash) { server.send(200, "application/gzip", ""); return; }   // pusta odpowiedz = skrypt bierze log z RAM
   flushLogToFlash("pobranie");
   server.sendHeader("Content-Disposition", "attachment; filename=\"pico_log_flash.gz\"");
@@ -4172,7 +4715,7 @@ void handleDownloadFlashGz() {                      // skrypt: surowe .gz (kolej
   static uint8_t b[2048];
   for (uint32_t nr = nlFirst; nr < nlNext; nr++) {
     char fn[24]; nlNazwa(fn, nr);
-    File f = LittleFS.open(fn, "r"); if (!f) continue;
+    File f = nlFs->open(fn, "r"); if (!f) continue;
     int n; while ((n = f.read(b, sizeof(b))) > 0) { server.sendContent((const char*)b, n); rp2040.wdt_reset(); }
     f.close();
   }
@@ -4180,35 +4723,156 @@ void handleDownloadFlashGz() {                      // skrypt: surowe .gz (kolej
   zasPauza = millis();
 }
 
-// ---- Zewnetrzny flash SPI (od 0.55, etap 1: wykrywanie). Stale piny GP4-GP7 (piny 6, 7, 9, 10; GND pin 8, zasilanie 3V3 pin 36).
-// SPI programowe: dziala niezaleznie od tego, ktore sprzetowe SPI zajmuje modul Ethernet (W5500-mini SPI1, HAT SPI0).
+// ---- Zewnetrzny flash SPI (wykrywanie od 0.55, system plikow od 0.58). Stale piny GP4-GP7 (piny 6, 7, 9, 10; GND pin 8, 3V3 pin 36).
+// SPI na PIO (od 0.58): te same piny, transmisja robiona sprzetowo przez blok PIO - szybko (zegar z ustawienia ZEW_FLASH_SPI: 4/10/20/30 MHz, domyslnie 20) i niezaleznie od
+// sprzetowych SPI0/SPI1 (modul Ethernet: W5500-mini SPI1, nakladka W5100S SPI0 na GP16-19). CS sterowany zwyklym GPIO.
 // Obsluga tylko na rdzeniu 0 (siec, pliki). Zapis do zewnetrznego ukladu NIE wstrzymuje rdzeni (to nie jest pamiec programu).
+// Na ukladzie osobny LittleFS (biblioteka lfs z pakietu arduino-pico, wlasne funkcje odczytu/zapisu/kasowania).
 
-static uint8_t xfBajt(uint8_t o) {
-  uint8_t i = 0;
-  for (int b = 7; b >= 0; b--) {
-    gpio_put(XF_MOSI, (o >> b) & 1); gpio_put(XF_SCK, 1); asm volatile("nop\nnop\nnop\nnop");
-    i = (i << 1) | gpio_get(XF_MISO); gpio_put(XF_SCK, 0); asm volatile("nop\nnop\nnop\nnop");
-  }
-  return i;
+// Program PIO (jak spi_cpha0 z pico-examples): "out pins,1 side 0 [1]" / "in pins,1 side 1 [1]" - SPI tryb 0, 8 bitow
+static const uint16_t xfPioInstr[] = { 0x6101, 0x5101 };
+static const pio_program_t xfPioProg = { xfPioInstr, 2, -1 };
+static PIO xfPio = nullptr; static uint xfSm = 0, xfOff = 0;
+static recursive_mutex_t xfMtx; static volatile bool xfMtxOk = false;   // uklad uzywany z obu rdzeni (pakiet czyta rdzen 1 przy wgrywaniu)
+void xfMtxInit() { if (!xfMtxOk) { recursive_mutex_init(&xfMtx); xfMtxOk = true; } }   // na poczatku setup()
+struct XfLock { bool z; XfLock() : z(xfMtxOk) { if (z) recursive_mutex_enter_blocking(&xfMtx); } ~XfLock() { if (z) recursive_mutex_exit(&xfMtx); } };
+uint8_t xfStan = 0;                            // 0 brak ukladu, 1 aktywny, 2 wylaczony w ustawieniach, 3 uszkodzony (wylaczony), 4 za maly
+static bool xfLfsOn = false;
+static lfs_t xfLfs; static struct lfs_config xfLc;
+static uint8_t xfRb[256], xfPb[256], xfLa[64], xfFb[256];
+static const uint32_t XF_BLOK = 4096, XF_MIN = 1024UL * 1024;   // blok = sektor 4 KB; mniejszych ukladow nie uzywamy
+
+static float xfDzielnikMHz(int mhz) { return (float)clock_get_hz(clk_sys) / (4.0f * mhz * 1000000.0f); }   // 4 takty PIO na bit
+static float xfDzielnik() { return xfDzielnikMHz(cfg.xfSpi); }
+static void xfZegarMHz(int mhz) { if (xfPio) { pio_sm_set_clkdiv(xfPio, xfSm, xfDzielnikMHz(mhz)); pio_sm_clkdiv_restart(xfPio, xfSm); } }
+void xfZegar() { xfZegarMHz(cfg.xfSpi); }
+static void xfPioStop() {
+  if (!xfPio) return;
+  pio_sm_set_enabled(xfPio, xfSm, false);
+  xfPio->input_sync_bypass &= ~(1u << XF_MISO);
+  pio_remove_program_and_unclaim_sm(&xfPioProg, xfPio, xfSm, xfOff);
+  xfPio = nullptr;
 }
-static void xfCmd(uint8_t c) { gpio_put(XF_CS, 0); xfBajt(c); gpio_put(XF_CS, 1); }
+static bool xfPioStart() {
+  if (xfPio) return true;
+  if (!pio_claim_free_sm_and_add_program_for_gpio_range(&xfPioProg, &xfPio, &xfSm, &xfOff, XF_MISO, 4, true)) { xfPio = nullptr; return false; }
+  pio_sm_config c = pio_get_default_sm_config();
+  sm_config_set_wrap(&c, xfOff, xfOff + 1);
+  sm_config_set_sideset(&c, 1, false, false);
+  sm_config_set_out_pins(&c, XF_MOSI, 1);
+  sm_config_set_in_pins(&c, XF_MISO);
+  sm_config_set_sideset_pins(&c, XF_SCK);
+  sm_config_set_out_shift(&c, false, true, 8);         // MSB pierwszy, autopull co 8 bitow
+  sm_config_set_in_shift(&c, false, true, 8);          // autopush co 8 bitow
+  sm_config_set_clkdiv(&c, xfDzielnik());
+  pio_sm_set_pins_with_mask(xfPio, xfSm, 0, (1u << XF_SCK) | (1u << XF_MOSI));
+  pio_sm_set_pindirs_with_mask(xfPio, xfSm, (1u << XF_SCK) | (1u << XF_MOSI), (1u << XF_SCK) | (1u << XF_MOSI) | (1u << XF_MISO));
+  pio_gpio_init(xfPio, XF_MOSI); pio_gpio_init(xfPio, XF_SCK); pio_gpio_init(xfPio, XF_MISO);
+  gpio_pull_down(XF_MISO);                             // bez ukladu czyta 0 -> "brak"
+  xfPio->input_sync_bypass |= 1u << XF_MISO;           // odczyt DO bez 2 taktow synchronizatora - szybsze predkosci SPI
+  pio_sm_init(xfPio, xfSm, xfOff, &c);
+  pio_sm_set_enabled(xfPio, xfSm, true);
+  return true;
+}
+// Wyslanie n bajtow (tx = nullptr: 0xFF) z jednoczesnym odbiorem (rx = nullptr: odrzucony)
+static void xfXfer(const uint8_t* tx, uint8_t* rx, size_t n) {
+  io_rw_8* txf = (io_rw_8*)&xfPio->txf[xfSm]; io_rw_8* rxf = (io_rw_8*)&xfPio->rxf[xfSm];
+  size_t tr = n, rr = n; uint32_t t0 = time_us_32();
+  while (tr || rr) {
+    if (tr && !pio_sm_is_tx_fifo_full(xfPio, xfSm)) { *txf = tx ? *tx++ : 0xFF; tr--; t0 = time_us_32(); }
+    if (rr && !pio_sm_is_rx_fifo_empty(xfPio, xfSm)) { uint8_t b = *rxf; if (rx) *rx++ = b; rr--; t0 = time_us_32(); }
+    if (time_us_32() - t0 > 20000) {                  // nic sie nie rusza 20 ms: PIO od nowa, blad odczytu zamiast zawieszenia
+      pio_sm_set_enabled(xfPio, xfSm, false); pio_sm_clear_fifos(xfPio, xfSm); pio_sm_restart(xfPio, xfSm);
+      pio_sm_exec(xfPio, xfSm, pio_encode_jmp(xfOff)); pio_sm_set_enabled(xfPio, xfSm, true);
+      if (rx) memset(rx, 0xFF, rr);
+      return;
+    }
+  }
+}
+static inline void xfCsL() { gpio_put(XF_CS, 0); }
+static inline void xfCsH() { gpio_put(XF_CS, 1); }
+static void xfCmd(uint8_t c) { xfCsL(); xfXfer(&c, nullptr, 1); xfCsH(); }
+static void xfCmdAdr(uint8_t c, uint32_t a) {
+  uint8_t h[4] = { c, (uint8_t)(a >> 16), (uint8_t)(a >> 8), (uint8_t)a }; xfXfer(h, nullptr, 4);
+}
+static bool xfCzekaj(uint32_t ms) {                    // czeka, az uklad skonczy zapis/kasowanie (bit BUSY)
+  uint32_t t0 = millis();
+  for (;;) {
+    uint8_t q[2] = { 0x05, 0xFF }, o[2]; xfCsL(); xfXfer(q, o, 2); xfCsH();
+    if (!(o[1] & 1)) return true;
+    if (millis() - t0 > ms) return false;
+    delayMicroseconds(50);
+  }
+}
+static bool xfCzytaj(uint32_t a, void* buf, size_t n) {
+  xfCsL(); xfCmdAdr(0x03, a); xfXfer(nullptr, (uint8_t*)buf, n); xfCsH(); return true;
+}
+static bool xfPisz(uint32_t a, const void* buf, size_t n) {   // zapis stronami po 256 B
+  const uint8_t* p = (const uint8_t*)buf;
+  while (n) {
+    size_t k = 256 - (a & 255); if (k > n) k = n;
+    xfCmd(0x06);                                       // WREN
+    xfCsL(); xfCmdAdr(0x02, a); xfXfer(p, nullptr, k); xfCsH();
+    if (!xfCzekaj(20)) return false;
+    a += k; p += k; n -= k;
+  }
+  return true;
+}
+static bool xfKasuj(uint32_t a) {                      // sektor 4 KB
+  xfCmd(0x06); xfCsL(); xfCmdAdr(0x20, a); xfCsH(); return xfCzekaj(1000);
+}
+// od 0.84: w czasie przegladu ukladu (spis miejsca) watchdog karmiony z odczytu - przeglad duzego/wolnego ukladu moze trwac
+// dluzej niz 8 s. Tylko w oknie przegladu i najwyzej 30 s: zapetlony system plikow nie zablokuje watchdoga na zawsze.
+static int xfLRead(const struct lfs_config*, lfs_block_t b, lfs_off_t o, void* buf, lfs_size_t n) {
+  if (xfKarmDo && get_core_num() == 0 && (int32_t)(xfKarmDo - millis()) > 0) { static uint32_t k = 0; if (millis() - k > 200) { k = millis(); rp2040.wdt_reset(); } }
+  return xfCzytaj(b * XF_BLOK + o, buf, n) ? 0 : LFS_ERR_IO;
+}
+static int xfLProg(const struct lfs_config*, lfs_block_t b, lfs_off_t o, const void* buf, lfs_size_t n) { return xfPisz(b * XF_BLOK + o, buf, n) ? 0 : LFS_ERR_IO; }
+static int xfLErase(const struct lfs_config*, lfs_block_t b) { return xfKasuj(b * XF_BLOK) ? 0 : LFS_ERR_IO; }
+static int xfLSync(const struct lfs_config*) { return 0; }
+
 static bool xfPinyWolne() { return cfg.rstPin < XF_MISO || cfg.rstPin > XF_MOSI; }   // pin resetu wezla nie moze byc na GP4-7
+static void xfPinyZwolnij() {
+  xfPioStop();
+  gpio_disable_pulls(XF_MISO); for (int p = XF_MISO; p <= XF_MOSI; p++) { gpio_init(p); gpio_set_dir(p, GPIO_IN); }
+}
+static void xfCzytajId() {
+  uint8_t q[4] = { 0x9F, 0xFF, 0xFF, 0xFF }, o[4];
+  xfCsL(); xfXfer(q, o, 4); xfCsH();                   // JEDEC ID
+  for (int i = 0; i < 3; i++) xfId[i] = o[i + 1];
+}
+static bool xfIdOk() { return !(xfId[0] == 0x00 || xfId[0] == 0xFF || xfId[2] < 0x11 || xfId[2] > 0x20); }
 void xfWykryj() {
-  xfOk = false; xfRozm = 0; xfNazwa[0] = 0;
+  nlPrzelacz(false);                                   // logi wezla na flash wewnetrzny na czas wykrywania
+  if (xfLfsOn) { lfs_unmount(&xfLfs); xfLfsOn = false; }
+  xfOk = false; xfRozm = 0; xfNazwa[0] = 0; xfStan = 0; pkgNaXf = false;
   if (!xfPinyWolne()) { logf("[PICO] Zewnetrzny flash: nie sprawdzam - pin resetu wezla GP%d jest na GP4-GP7\n", cfg.rstPin); return; }
+  XfLock _l;                                           // PIO nie moze byc ruszane, gdy drugi rdzen czyta z ukladu
   gpio_init(XF_CS); gpio_set_dir(XF_CS, GPIO_OUT); gpio_put(XF_CS, 1);
-  gpio_init(XF_SCK); gpio_set_dir(XF_SCK, GPIO_OUT); gpio_put(XF_SCK, 0);
-  gpio_init(XF_MOSI); gpio_set_dir(XF_MOSI, GPIO_OUT); gpio_put(XF_MOSI, 0);
-  gpio_init(XF_MISO); gpio_set_dir(XF_MISO, GPIO_IN); gpio_pull_down(XF_MISO);   // bez ukladu czyta 0 -> "brak"
+  if (!xfPioStart()) { logText("[PICO] Zewnetrzny flash: brak wolnej maszyny PIO - nie sprawdzam\n"); xfPinyZwolnij(); return; }
   delayMicroseconds(50);
   xfCmd(0x66); xfCmd(0x99); delayMicroseconds(100);   // reset ukladu
   xfCmd(0xAB); delayMicroseconds(50);                  // wybudzenie z uspienia
-  gpio_put(XF_CS, 0); xfBajt(0x9F); for (int i = 0; i < 3; i++) xfId[i] = xfBajt(0xFF); gpio_put(XF_CS, 1);   // JEDEC ID
+  xfCzytajId();
   uint8_t m = xfId[0], t = xfId[1], c = xfId[2];
-  if (m == 0x00 || m == 0xFF || c < 0x11 || c > 0x20) {
+  if (!xfIdOk() && cfg.xfSpi > 4) {                    // za szybko dla tego polaczenia? sprawdz wolniej (10, potem 4 MHz)
+    int stary = cfg.xfSpi; uint8_t zle[3] = { m, t, c };
+    for (int v : { 20, 10, 4 }) {
+      if (v >= stary) continue;
+      xfZegarMHz(v); xfCzytajId();
+      if (xfIdOk()) {
+        cfg.xfSpi = v; saveSettings();
+        logf("[PICO] Zewnetrzny flash: przy SPI %d MHz zly odczyt (ID %02X %02X %02X) - za szybko dla tego polaczenia, ustawiono %d MHz\n",
+             stary, zle[0], zle[1], zle[2], v);
+        break;
+      }
+    }
+    if (!xfIdOk()) xfZegarMHz(cfg.xfSpi);
+    m = xfId[0]; t = xfId[1]; c = xfId[2];
+  }
+  if (!xfIdOk()) {
     logf("[PICO] Zewnetrzny flash: brak (GP4-GP7; odczyt ID %02X %02X %02X)\n", m, t, c);
-    gpio_disable_pulls(XF_MISO); for (int p = XF_MISO; p <= XF_MOSI; p++) gpio_set_dir(p, GPIO_IN);   // piny wolne
+    xfPinyZwolnij();
     return;
   }
   uint32_t r = 1UL << c;                               // pojemnosc w bajtach (np. 0x18 = 16 MB)
@@ -4220,29 +4884,260 @@ void xfWykryj() {
   else if (m == 0xC8) snprintf(xfNazwa, sizeof(xfNazwa), "GigaDevice GD25Q%lu", (unsigned long)mbit);
   else snprintf(xfNazwa, sizeof(xfNazwa), "%s %lu Mbit", prod, (unsigned long)mbit);
   xfRozm = r; xfOk = true;
-  logf("[PICO] Zewnetrzny flash: %s, %lu MB (ID %02X %02X %02X), GP4-GP7\n", xfNazwa, (unsigned long)((1UL << c) >> 20), m, t, c);
+  logf("[PICO] Zewnetrzny flash: %s, %lu MB (ID %02X %02X %02X), GP4-GP7, SPI na PIO %d MHz\n", xfNazwa, (unsigned long)((1UL << c) >> 20), m, t, c, cfg.xfSpi);
 }
-// Podzial ukladu (do wykorzystania w kolejnych etapach): pakiet firmware i logi, dopasowany do pojemnosci.
-static const uint32_t XF_PKG_MIN = 3UL * 1024 * 1024;   // ponizej tego pakiet (pelna instalacja) sie nie zmiesci
-void xfPodzial(uint32_t& pkg, uint32_t& logi) {
-  pkg = logi = 0; if (!xfOk) return;
-  uint32_t uz = xfRozm - 65536;                         // pierwsze 64 KB: naglowek ukladu
-  if (uz >= XF_PKG_MIN + 1024UL * 1024) { pkg = uz >= 12UL * 1024 * 1024 ? 8UL * 1024 * 1024 : uz - 1024UL * 1024 > 6UL * 1024 * 1024 ? 6UL * 1024 * 1024 : uz - 1024UL * 1024; logi = uz - pkg; }
-  else logi = uz;                                       // maly uklad: tylko logi
+
+static int xfMontuj() {
+  XfLock _l;
+  memset(&xfLc, 0, sizeof(xfLc));
+  xfLc.read = xfLRead; xfLc.prog = xfLProg; xfLc.erase = xfLErase; xfLc.sync = xfLSync;
+  xfLc.read_size = 16; xfLc.prog_size = 256; xfLc.block_size = XF_BLOK; xfLc.block_count = xfRozm / XF_BLOK;
+  xfLc.block_cycles = 500; xfLc.cache_size = 256; xfLc.lookahead_size = sizeof(xfLa);
+  xfLc.read_buffer = xfRb; xfLc.prog_buffer = xfPb; xfLc.lookahead_buffer = xfLa;
+  return lfs_mount(&xfLfs, &xfLc);
+}
+static bool xfFormatuj() {
+  XfLock _l;
+  if (xfLfsOn) { lfs_unmount(&xfLfs); xfLfsOn = false; }
+  if (lfs_format(&xfLfs, &xfLc) != 0) return false;
+  return xfMontuj() == 0;
+}
+// System plikow na W25Q jako zwykly obiekt FS (File/Dir jak LittleFS) - logi wezla, pozniej pakiety. Tylko rdzen 0.
+class XfFile : public fs::FileImpl {
+  lfs_file_t f; struct lfs_file_config fc; uint8_t buf[256]; bool otw = false; char nm[48];
+public:
+  bool otworz(const char* p, int fl) {
+    XfLock _l;
+    memset(&fc, 0, sizeof(fc)); fc.buffer = buf; strncpy(nm, p, sizeof(nm) - 1); nm[sizeof(nm) - 1] = 0;
+    otw = lfs_file_opencfg(&xfLfs, &f, p, fl, &fc) >= 0; return otw;
+  }
+  ~XfFile() override { XfLock _l; close(); }
+  size_t write(const uint8_t* b, size_t n) override { XfLock _l; if (!otw || !xfLfsOn) return 0; lfs_ssize_t r = lfs_file_write(&xfLfs, &f, b, n); return r < 0 ? 0 : (size_t)r; }
+  int read(uint8_t* b, size_t n) override { XfLock _l; if (!otw || !xfLfsOn) return -1; lfs_ssize_t r = lfs_file_read(&xfLfs, &f, b, n); return r < 0 ? -1 : (int)r; }
+  void flush() override { XfLock _l; if (otw && xfLfsOn) lfs_file_sync(&xfLfs, &f); }
+  bool seek(uint32_t pos, fs::SeekMode m) override {
+    XfLock _l;
+    if (!otw) return false;
+    int w = m == fs::SeekSet ? LFS_SEEK_SET : m == fs::SeekCur ? LFS_SEEK_CUR : LFS_SEEK_END;
+    return lfs_file_seek(&xfLfs, &f, (lfs_soff_t)pos, w) >= 0;
+  }
+  size_t position() const override { XfLock _l; return otw ? (size_t)lfs_file_tell(&xfLfs, (lfs_file_t*)&f) : 0; }
+  size_t size() const override { XfLock _l; return otw ? (size_t)lfs_file_size(&xfLfs, (lfs_file_t*)&f) : 0; }
+  bool truncate(uint32_t s) override { XfLock _l; return otw && lfs_file_truncate(&xfLfs, &f, s) >= 0; }
+  void close() override { XfLock _l; if (otw) { if (xfLfsOn) lfs_file_close(&xfLfs, &f); otw = false; } }
+  const char* name() const override { XfLock _l; const char* s = strrchr(nm, '/'); return s ? s + 1 : nm; }
+  const char* fullName() const override { XfLock _l; return nm; }
+  bool isFile() const override { XfLock _l; return otw; }
+  bool isDirectory() const override { XfLock _l; return false; }
+};
+static fs::FileImplPtr xfOtworzPlik(const char* p, fs::OpenMode om, fs::AccessMode am) {
+  if (!xfLfsOn || !p) return nullptr;
+  int fl = (am & fs::AM_WRITE) ? ((am & fs::AM_READ) ? LFS_O_RDWR : LFS_O_WRONLY) : LFS_O_RDONLY;
+  if (om & fs::OM_CREATE) fl |= LFS_O_CREAT;
+  if (om & fs::OM_TRUNCATE) fl |= LFS_O_TRUNC;
+  if (om & fs::OM_APPEND) fl |= LFS_O_APPEND;
+  auto f = std::make_shared<XfFile>();
+  if (!f->otworz(p, fl)) return nullptr;
+  return f;
+}
+class XfDir : public fs::DirImpl {
+  lfs_dir_t d; struct lfs_info inf; bool otw = false, ma = false; char sc[40];
+public:
+  bool otworz(const char* p) { XfLock _l; strncpy(sc, p, sizeof(sc) - 1); sc[sizeof(sc) - 1] = 0; otw = lfs_dir_open(&xfLfs, &d, p) >= 0; return otw; }
+  ~XfDir() override { XfLock _l; if (otw && xfLfsOn) lfs_dir_close(&xfLfs, &d); }
+  fs::FileImplPtr openFile(fs::OpenMode om, fs::AccessMode am) override {
+    if (!ma) return nullptr; char p[96]; snprintf(p, sizeof(p), "%s/%s", strcmp(sc, "/") ? sc : "", inf.name); return xfOtworzPlik(p, om, am);
+  }
+  const char* fileName() override { XfLock _l; return ma ? inf.name : ""; }
+  size_t fileSize() override { XfLock _l; return ma ? inf.size : 0; }
+  bool isFile() const override { XfLock _l; return ma && inf.type == LFS_TYPE_REG; }
+  bool isDirectory() const override { XfLock _l; return ma && inf.type == LFS_TYPE_DIR; }
+  bool next() override {
+    XfLock _l;
+    if (!otw || !xfLfsOn) return false;
+    for (;;) {
+      if (lfs_dir_read(&xfLfs, &d, &inf) <= 0) { ma = false; return false; }
+      if (strcmp(inf.name, ".") && strcmp(inf.name, "..")) { ma = true; return true; }
+    }
+  }
+  bool rewind() override { XfLock _l; ma = false; return otw && lfs_dir_rewind(&xfLfs, &d) >= 0; }
+};
+class XfFSImpl : public fs::FSImpl {
+public:
+  bool setConfig(const fs::FSConfig&) override { XfLock _l; return true; }
+  bool begin() override { XfLock _l; return xfLfsOn; }
+  void end() override {}
+  bool format() override { XfLock _l; bool ok = xfFormatuj(); if (ok) xfLfsOn = true; return ok; }
+  bool info(fs::FSInfo& i) override {
+    XfLock _l;
+    if (!xfLfsOn) return false;
+    lfs_ssize_t u = lfs_fs_size(&xfLfs);
+    i.totalBytes = xfRozm; i.usedBytes = u > 0 ? (size_t)u * XF_BLOK : 0; i.blockSize = XF_BLOK; i.pageSize = 256; i.maxOpenFiles = 4; i.maxPathLength = 48;
+    return true;
+  }
+  fs::FileImplPtr open(const char* p, fs::OpenMode om, fs::AccessMode am) override { XfLock _l; return xfOtworzPlik(p, om, am); }
+  bool exists(const char* p) override { XfLock _l; struct lfs_info inf; return xfLfsOn && lfs_stat(&xfLfs, p, &inf) >= 0; }
+  fs::DirImplPtr openDir(const char* p) override {
+    if (!xfLfsOn) return nullptr;
+    auto d = std::make_shared<XfDir>(); if (!d->otworz(p && *p ? p : "/")) return nullptr; return d;
+  }
+  bool rename(const char* a, const char* b) override { XfLock _l; return xfLfsOn && lfs_rename(&xfLfs, a, b) >= 0; }
+  bool remove(const char* p) override { XfLock _l; return xfLfsOn && lfs_remove(&xfLfs, p) >= 0; }
+  bool mkdir(const char* p) override { XfLock _l; if (!xfLfsOn) return false; int r = lfs_mkdir(&xfLfs, p); return r >= 0 || r == LFS_ERR_EXIST; }
+  bool rmdir(const char* p) override { XfLock _l; return remove(p); }
+  bool stat(const char*, fs::FSStat*) override { XfLock _l; return false; }
+};
+FS XfFS = FS(FSImplPtr(new XfFSImpl()));
+// Test zapisu i odczytu na systemie plikow: 8 KB wzoru, odczyt i porownanie, usuniecie pliku
+static bool xfTestRW() {
+  XfLock _l;
+  static const char* P = "/xftest.bin";
+  struct lfs_file_config fc; memset(&fc, 0, sizeof(fc)); fc.buffer = xfFb;
+  lfs_file_t f; uint8_t b[256]; uint32_t ziarno = micros() | 1;
+  if (lfs_file_opencfg(&xfLfs, &f, P, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC, &fc) < 0) return false;
+  bool ok = true; uint32_t z = ziarno;
+  for (int k = 0; k < 32 && ok; k++) { for (int i = 0; i < 256; i++) { z = z * 1103515245u + 12345u; b[i] = z >> 24; } ok = lfs_file_write(&xfLfs, &f, b, 256) == 256; }
+  if (lfs_file_close(&xfLfs, &f) < 0) ok = false;
+  if (ok && lfs_file_opencfg(&xfLfs, &f, P, LFS_O_RDONLY, &fc) >= 0) {
+    z = ziarno;
+    for (int k = 0; k < 32 && ok; k++) {
+      if (lfs_file_read(&xfLfs, &f, b, 256) != 256) { ok = false; break; }
+      for (int i = 0; i < 256; i++) { z = z * 1103515245u + 12345u; if (b[i] != (uint8_t)(z >> 24)) { ok = false; break; } }
+    }
+    lfs_file_close(&xfLfs, &f);
+  } else ok = false;
+  lfs_remove(&xfLfs, P);
+  return ok;
+}
+// Uruchomienie systemu plikow na ukladzie: montowanie (nie da sie -> formatowanie), test; blad -> formatowanie i drugi test;
+// dalej blad -> uklad wylaczony (xfStan 3) do test-zew-flash. Zwraca opis do zdarzen / strony / skryptu.
+String xfUruchom(const char* skad) {
+  if (!xfOk) { xfStan = 0; return "brak ukladu na GP4-GP7"; }
+  if (xfRozm < XF_MIN) { xfStan = 4; return String(xfNazwa) + ": za maly (min. 1 MB) - nieuzywany"; }
+  if (xfLfsOn) { lfs_unmount(&xfLfs); xfLfsOn = false; }
+  String opis; uint32_t t0 = millis();
+  bool ok = xfMontuj() == 0, sformat = false;
+  if (ok) { xfLfsOn = true; ok = xfTestRW(); if (!ok) { lfs_unmount(&xfLfs); xfLfsOn = false; } }
+  if (!ok && cfg.xfSpi > 4) {                          // blad przy duzej predkosci: zanim cokolwiek skasujemy - proba na 4 MHz
+    xfZegarMHz(4);
+    if (xfMontuj() == 0) { xfLfsOn = true; ok = xfTestRW(); if (!ok) { lfs_unmount(&xfLfs); xfLfsOn = false; } }
+    if (ok) { opis += String("przy SPI ") + cfg.xfSpi + " MHz bledy - ustawiono 4 MHz; "; cfg.xfSpi = 4; saveSettings(); }
+    else xfZegarMHz(cfg.xfSpi);
+  }
+  if (ok) { lfs_unmount(&xfLfs); xfLfsOn = false; }   // dalej jak dotad: montowanie i test
+  ok = xfMontuj() == 0;
+  if (!ok) { opis += "brak systemu plikow - formatowanie; "; ok = xfFormatuj(); sformat = true; }
+  if (ok) { xfLfsOn = true; ok = xfTestRW(); }
+  if (!ok && !sformat) {
+    opis += "blad testu - formatowanie; ";
+    ok = xfFormatuj(); if (ok) { xfLfsOn = true; ok = xfTestRW(); }
+  }
+  if (ok && (sformat || opis.length())) {               // po formatowaniu: odmontowanie, ponowne montowanie i test (zamiast restartu)
+    lfs_unmount(&xfLfs); xfLfsOn = false;
+    ok = xfMontuj() == 0; if (ok) { xfLfsOn = true; ok = xfTestRW(); }
+    opis += ok ? "ponowne montowanie OK; " : "ponowne montowanie - blad; ";
+  }
+  if (!ok) {
+    if (xfLfsOn) { lfs_unmount(&xfLfs); xfLfsOn = false; }
+    xfStan = 3; opis += "USZKODZONY - wylaczony (sprawdz polaczenia, potem test-zew-flash)";
+  } else { xfStan = 1; opis += "test zapisu/odczytu OK - wlaczony"; }
+  nlPrzelacz(xfStan == 1); pkgUstalGdzie();
+  logf("[PICO] Zewnetrzny flash (%s): %s %lu MB: %s (%lu ms)\n", skad, xfNazwa, (unsigned long)(xfRozm >> 20), opis.c_str(), (unsigned long)(millis() - t0));
+  return String(xfNazwa) + " " + String(xfRozm >> 20) + " MB: " + opis;
+}
+// Start Pico i zmiana ustawienia ZEW_FLASH
+void xfUstaw(const char* skad) {
+  if (!xfOk) return;
+  if (!cfg.zewFlash) {
+    if (xfLfsOn) { lfs_unmount(&xfLfs); xfLfsOn = false; }
+    if (xfStan != 2) logf("[PICO] Zewnetrzny flash: wylaczony w ustawieniach (%s)\n", skad);
+    nlPrzelacz(false);
+    xfStan = 2; pkgUstalGdzie(); return;
+  }
+  if (xfStan != 1) xfUruchom(skad);
+}
+// test-zew-flash (strona, skrypt): wykrycie od nowa, test; wynik OK wlacza uklad (ZEW_FLASH = AUTO)
+String xfTestReczny() {
+  xfAwaryjnie = false;
+  xfWykryj();
+  if (!xfOk) return "Zewnetrzny flash: brak ukladu na GP4-GP7 (sprawdz polaczenia: DO-GP4, CS-GP5, CLK-GP6, DI-GP7, 3V3, GND)";
+  String w = xfUruchom("test-zew-flash");
+  if (xfStan == 1 && !cfg.zewFlash) { cfg.zewFlash = true; saveSettings(); w += " (ustawienie: AUTO)"; }
+  return "Zewnetrzny flash: " + w;
+}
+// od 0.77: przeglad zajetosci ukladu (kilka sekund przy pelnym ukladzie) w tle co 2 min, nie przy zapytaniu strony
+static uint32_t xfUz = 0, xfUzMs = 0;
+static uint32_t nlWolneSzac();
+static void xfUzService() {
+  if (xfStan != 1) return;
+  if (nlFs == &XfFS && nlKalOk) { uint32_t w = nlWolneSzac(); xfUz = xfRozm > w ? xfRozm - w : 0; xfUzMs = millis() | 1; return; }   // od 0.84: ze spisu
+  if (fwState == 1 || upActive || (xfUzMs && millis() - xfUzMs < 120000UL)) return;
+  XfLock _l; lfs_ssize_t u = lfs_fs_size(&xfLfs); xfUz = u > 0 ? (uint32_t)u * XF_BLOK : 0; xfUzMs = millis() | 1;
 }
 String xfTxt() {
+  if (xfAwaryjnie) return "zew. flash: WYLACZONY AWARYJNIE (3 restarty z watchdoga po starcie) - wlacza test-zew-flash";
   if (!xfOk) return "zew. flash: brak";
-  uint32_t pk, lg; xfPodzial(pk, lg);
-  return String("zew. flash: ") + xfNazwa + " " + String(xfRozm >> 20) + " MB (miejsce: pakiet " + (pk ? String(pk >> 20) + " MB" : String("za maly")) +
-         ", logi " + String(lg >> 10) + " KB)";
+  String s = String("zew. flash: ") + xfNazwa + " " + String(xfRozm >> 20) + " MB, ";
+  if (xfStan == 1) return s + "aktywny (zajete " + (xfUzMs ? String(xfUz >> 10) : String("?")) + " z " + String(xfRozm >> 10) + " KB)";
+  return s + (xfStan == 2 ? "wylaczony w ustawieniach" : xfStan == 3 ? "USZKODZONY - wylaczony (test-zew-flash)" : xfStan == 4 ? "za maly (min. 1 MB)" : "nieuruchomiony");
 }
 // ---- Posrednik MQTT (od 0.55): MQTT Client Proxy ze standardowego firmware Meshtastic.
 // Wezel (MQTT wlaczone + proxy_to_client_enabled) oddaje wiadomosci MQTT przez API -> Pico publikuje u brokera (rdzen 0),
 // wiadomosci z subskrypcji (kanaly z downlink) Pico oddaje wezlowi przez API (rdzen 1). Wlasny prosty klient MQTT 3.1.1, QoS 0.
+// ---- Dostep do internetu (od 0.59). Bez sprawdzania, dopoki wszystko dziala. Gdy usluga internetowa (MQTT, mail,
+// pobieranie z internetu) ma blad: jeden test nazwy z ustawienia INTERNET_TEST (DNS sieci + polaczenie TCP 443).
+// Test nie odpowiada -> brak internetu: MQTT, mail i pobieranie wstrzymane, ponowne testy po 1, 2, 5, potem co 10 min.
+// Test odpowiada -> internet jest, nie dziala tylko ta usluga (ma wlasne coraz rzadsze proby). Kroki krotkie, watchdog karmiony.
+static bool netBrak = false; static uint32_t netBrakOd = 0, netNastMs = 0, netOstTestMs = 0; static uint8_t netKrok = 0;
+static String netTestOpis;
+bool netDostep() { return !netBrak || !cfg.netTest.length(); }
+static bool netTestTeraz() {
+  if (!(staActive || ethUp())) return false;
+  IPAddress ip; rp2040.wdt_reset(); crumb0(C0_SIEC);
+  bool ok = WiFi.hostByName(cfg.netTest.c_str(), ip, 2000);           // DNS sieci (router / dostawca), najwyzej 2 s
+  rp2040.wdt_reset();
+  if (ok) { WiFiClient c; c.setTimeout(1500); ok = c.connect(ip, 443); c.stop(); }   // router potrafi podac adres z pamieci bez internetu
+  rp2040.wdt_reset(); netOstTestMs = millis() | 1;
+  netTestOpis = ok ? cfg.netTest + " odpowiada (" + ip.toString() + ")" : cfg.netTest + " nie odpowiada";
+  return ok;
+}
+// Wywolanie przez usluge po bledzie polaczenia. true = internet jest (blad tylko tej uslugi).
+bool netProblem(const char* usluga) {
+  if (!cfg.netTest.length()) return true;                                   // sprawdzanie wylaczone - jak dotad
+  if (netBrak) return false;
+  if (netOstTestMs && millis() - netOstTestMs < 30000UL) return true;        // test przed chwila wypadl dobrze
+  if (netTestTeraz()) { LOG_RZADKO("[SIEC] %s: blad polaczenia, ale internet jest (%s) - tylko ta usluga ponowi pozniej\n", usluga, netTestOpis.c_str()); return true; }
+  netBrak = true; netBrakOd = millis() | 1; netKrok = 0; netNastMs = millis() + 60000UL;
+  logf("[SIEC] Brak internetu (%s, po bledzie: %s) - MQTT, mail i pobieranie wstrzymane, sprawdzam ponownie za 1 min\n", netTestOpis.c_str(), usluga);
+  return false;
+}
+static void mqWznow();
+static void mailWznow();
+void internetService() {                               // rdzen 0: tylko gdy stwierdzono brak internetu
+  if (!netBrak) return;
+  if (!cfg.netTest.length()) { netBrak = false; return; }
+  if ((int32_t)(millis() - netNastMs) < 0) return;
+  if (netTestTeraz()) {
+    uint32_t min = (millis() - netBrakOd) / 60000UL;
+    netBrak = false;
+    logf("[SIEC] Internet wrocil po %lu min (%s) - uslugi wznowione\n", (unsigned long)min, netTestOpis.c_str());
+    mqWznow(); mailWznow();
+    if (!timeFromNtp()) NTP.begin("ntp.task.gda.pl", "pool.ntp.org");    // czas z NTP w tle
+    return;
+  }
+  static const uint32_t K[] = { 60000UL, 120000UL, 300000UL, 600000UL };
+  if (netKrok < 3) netKrok++;
+  netNastMs = millis() + K[netKrok];
+}
+String netTxt() {
+  if (!netBrak) return "";
+  return String(" | internet: BRAK od ") + (millis() - netBrakOd) / 60000UL + " min (MQTT/mail/pobieranie wstrzymane)";
+}
 static WiFiClient mqPlain; static WiFiClientSecure mqTls; static Client* mqCl = nullptr;
 static bool mqPol = false; static uint32_t mqProbaMs = 0, mqOdstep = 0, mqOdbMs = 0, mqPingMs = 0, mqUzSeq = 0;
 static uint8_t mqRx[600]; static uint16_t mqRxN = 0; static uint32_t mqPomin = 0;
 static String mqBlad, mqHost, mqTematy; static uint16_t mqPort = 0;
+static void mqWznow() { mqProbaMs = 0; mqOdstep = 0; }   // internet wrocil - proba od razu
 static const char* mqPreset(int p) {
   static const char* const N[] = { "LongFast", "LongSlow", "VLongSlow", "MediumSlow", "MediumFast", "ShortSlow", "ShortFast", "LongMod", "ShortTurbo", "LongTurbo" };
   return p >= 0 && p < 10 ? N[p] : "Custom";
@@ -4323,9 +5218,11 @@ void mqttService() {                                  // rdzen 0
   if (mqPol && sq != mqUzSeq && !brActive) { mqRozlacz("zmiana ustawien wezla"); mqProbaMs = 0; mqOdstep = 0; }   // zmiana w trakcie 4403 - po sesji
   if (!mqPol) {
     if (brActive) return;                               // sesja 4403: bez laczenia (blokuje rdzen 0 = przekazywanie danych klientowi)
+    if (!netDostep()) { mqBlad = "brak internetu"; return; }   // czeka na powrot internetu (internetService)
     if (mqProbaMs && millis() - mqProbaMs < mqOdstep) return;
     mqProbaMs = millis() | 1; mqUzSeq = sq;
-    if (!mqPolacz(u)) { mqOdstep = mqOdstep ? min(mqOdstep * 2, 300000UL) : 15000UL;
+    if (!mqPolacz(u) && !netProblem("MQTT")) { mqBlad = "brak internetu"; return; }
+    if (!mqPol) { mqOdstep = mqOdstep ? min(mqOdstep * 2, 300000UL) : 15000UL;
                         LOG_RZADKO("[MQTT] %s:%u - %s, ponowna proba za %lu s\n", mqHost.c_str(), mqPort, mqBlad.c_str(), mqOdstep / 1000); return; }
     mqOdstep = 0;
   }
@@ -4606,24 +5503,38 @@ const char* MAIL_PATH = "/mail.txt";                 // nr=<pierwszy niewyslany 
 static volatile bool mailTeraz = false;              // na zadanie: przycisk, skrypt --logi-mail, LoRa WYSLIJ_LOGI
 static bool mailZLory = false;                       // wynik odeslac przez LoRa
 static uint32_t mailProbaMs = 0, mailLoraMs = 0;
+static void mailWznow() { mailProbaMs = 0; }
 static const char* MAIL_GR = "PicoGranicaMIME0046";
 static uint32_t mailPelnyT = 0, mailPelnyMs = 0;     // ostatni komplet: czas (NTP, s) albo millis (bez NTP)
 static void mailZapiszStan();
+static bool mailStanOk = false;                      // od 0.67: stan wysylki wczytany z miejsca logow (po starcie zew. flasha)
+static FS& mailFs() { return nlFs ? *nlFs : LittleFS; }   // stan wysylki lezy razem z logami (na ukladzie przezywa aktualizacje Pico)
 void mailWczytaj() {
-  String s = readFileStr(MAIL_PATH), l = infoLine(s, "nr="), p = infoLine(s, "pelny=");
-  mailNr = l.length() > 3 ? strtoul(l.c_str() + 3, nullptr, 10) : nlFirst;
+  String s; { File f = mailFs().open(MAIL_PATH, "r"); if (f) { s = f.readString(); f.close(); } }
+  if (!s.length()) s = readFileStr(MAIL_PATH);         // przejscie ze starszej wersji (stan na flashu wewnetrznym)
+  String l = infoLine(s, "nr="), p = infoLine(s, "pelny=");
+  mailNr = l.length() > 3 ? strtoul(l.c_str() + 3, nullptr, 10) : nlNext;   // brak stanu: bez ponownej wysylki starych logow
   if (mailNr > nlNext) { mailNr = nlFirst; mailZapiszStan(); }   // po aktualizacji Pico duzy FS sformatowany - numeracja kawalkow od nowa
   mailPelnyT = p.length() > 6 ? strtoul(p.c_str() + 6, nullptr, 10) : 0;
 }
 static void mailZapiszStan() {
-  File o = fsP(MAIL_PATH).open(MAIL_PATH, "w"); if (o) { o.printf("nr=%lu\npelny=%lu\n", (unsigned long)mailNr, (unsigned long)mailPelnyT); o.close(); }
+  if (!mailStanOk) return;                             // przed wczytaniem wlasciwego stanu (start) - nie nadpisywac
+  File o = mailFs().open(MAIL_PATH, "w"); if (o) { o.printf("nr=%lu\npelny=%lu\n", (unsigned long)mailNr, (unsigned long)mailPelnyT); o.close(); }
 }
 uint32_t miejsceNaPakiet(bool picoUpd) {           // wolne + to, co Pico usunie przed odbiorem (stary pakiet, logi wezla; starty wezla zostaja)
+  if (!picoUpd && xfStan == 1) {                      // pakiet na zewnetrzny flash: wolne + stary pakiet na ukladzie + wszystkie logi wezla
+    auto r = [](const char* fn) -> uint32_t { File f = XfFS.open(fn, "r"); uint32_t z = f ? f.size() : 0; if (f) f.close(); return z; };
+    FSInfo fi; XfFS.info(fi);
+    uint32_t s1 = metaInt(1, "pewny=") ? 0 : r(PKG_PATH) + r(PKG_INFO_PATH) + r(PKG_OK_PATH);   // pewny zostaje
+    uint32_t s2 = slot2Jest() && !metaInt(2, "pewny=") ? r(S2P[0]) + r(S2P[1]) + r(S2P[2]) : 0;
+    return (uint32_t)(fi.totalBytes - fi.usedBytes) + s1 + s2 + nlBytes;
+  }
   auto rozm = [](const char* fn) -> uint32_t { File f = LittleFS.open(fn, "r"); uint32_t z = f ? f.size() : 0; if (f) f.close(); return z; };
-  return fsWolne() + rozm(PKG_PATH) + rozm(PKG_INFO_PATH) + rozm(PKG_OK_PATH) + nlBytes
+  return fsWolne() + rozm(PKG_PATH) + rozm(PKG_INFO_PATH) + rozm(PKG_OK_PATH) + (nlFs == &LittleFS ? nlBytes : 0)
          + (picoUpd ? rozm(PICO_BIN) : 0);
 }
 void nlUsunWszystkie() {                             // przed pakietem wezla; zapis na flash wraca sam po wgraniu
+  if (nlFs != &LittleFS) return;                      // logi na zewnetrznym flashu zostaja (pakiet ma caly flash wewnetrzny)
   if (nlFirst >= nlNext) return;                      // (w trakcie odbioru i wgrywania stoi, poza etapami flashowania)
   flushLogToFlash("przed pakietem");
   uint32_t kb = nlBytes / 1024, ile = nlNext - nlFirst;
@@ -4635,7 +5546,7 @@ void nlUsunWszystkie() {                             // przed pakietem wezla; za
   logf("[PICO] Logi wezla: usunieto wszystkie (%lu kawalkow, %lu KB) przed odbiorem pakietu firmware (starty wezla zostaja)\n", (unsigned long)ile, (unsigned long)kb);
 }
 static bool mailOkresMinal() {                       // raport z kompletem co cfg.mailOkres dni
-  if (!cfg.mailOkres) return false;
+  if (cfg.mailOkres <= 0) return false;
   uint32_t okres = (uint32_t)cfg.mailOkres * 86400UL;
   if (timeFromNtp() && mailPelnyT) return (uint32_t)time(nullptr) - mailPelnyT >= okres;
   return millis() - mailPelnyMs >= okres * 1000UL;     // bez czasu z NTP: od startu Pico / ostatniego kompletu
@@ -4739,7 +5650,7 @@ static uint32_t mailZip(B64& b, uint32_t od, uint32_t doNr) {
   uint32_t n = 0; zipOff = 0;
   for (uint32_t nr = od; nr < doNr; nr++) {
     char fn[24]; nlNazwa(fn, nr);
-    File f = LittleFS.open(fn, "r"); if (!f) continue;
+    File f = nlFs->open(fn, "r"); if (!f) continue;
     uint32_t sz = f.size(); uint8_t h[10], t8[8];
     if (sz < 18 || f.read(h, 10) != 10 || h[0] != 0x1f || h[1] != 0x8b || h[2] != 8 || h[3] != 0 ||
         !f.seek(sz - 8) || f.read(t8, 8) != 8) { f.close(); continue; }   // tylko czlony gzip zapisane przez Pico
@@ -4784,7 +5695,7 @@ bool mailWyslij(int tryb, const char* powod, const String& rodzaj, String& err) 
   if (cfg.logFlash && !wszystko && !alarm) {          // rotacja/komplet: ZIP najwyzej ok. 1 MB, reszta w nastepnym mailu
     uint32_t suma = 0;
     for (uint32_t nr = od; nr < nlNext; nr++) {
-      char fn[24]; nlNazwa(fn, nr); File f = LittleFS.open(fn, "r"); uint32_t z = f ? f.size() : 0; if (f) f.close();
+      char fn[24]; nlNazwa(fn, nr); File f = nlFs->open(fn, "r"); uint32_t z = f ? f.size() : 0; if (f) f.close();
       if (suma && suma + z > MAIL_ZIP_MAX) { doNr = nr; break; }
       suma += z;
     }
@@ -4839,7 +5750,7 @@ bool mailWyslij(int tryb, const char* powod, const String& rodzaj, String& err) 
       mailRam(b);
     }
     if (!alarm) b64Koniec(b);
-    if (komplet) {
+    if (!alarm) {                                    // od 0.66: zdarzenia Pico i starty wezla w kazdym mailu z logami (male pliki)
       mailZal(cl, "pico_zdarzenia.txt", "text/plain"); mailPlik(b, "/zd_b.txt"); mailPlik(b, "/zd_a.txt"); b64Koniec(b);
       mailZal(cl, "pico_starty_wezla.txt", "text/plain"); mailPlik(b, BOOT_A); mailPlik(b, BOOT_B); b64Koniec(b);
     }
@@ -4878,8 +5789,11 @@ void wezelZapomnij() {
   logText("[PICO] Zapomniano wezel: historia wgran, ostatnia wersja firmware, nazwa firmware, logi i starty wezla usuniete\n");
 }
 // Prog wysylki logu wezla: 1/3 miejsca na logi (zajete + wolne ponad rezerwe), min. 100 KB, max. jeden ZIP (ok. 1 MB)
+// od 0.77: wolne miejsce na logi dla maila - przeglad systemu plikow (na zewnetrznym ukladzie kilkaset ms - kilka s) najwyzej co 60 s;
+// wczesniej liczone w kazdym obiegu petli rdzenia 0 - na Heltecu z ukladem petla obracala sie raz na sekunde, strona czekala
+static uint32_t nlWolneMail() { return nlWolneSzac(); }   // od 0.84: ze spisu (bez przegladu)
 static uint32_t mailProg() {
-  uint32_t miejsce = nlBytes + (fsWolne() > NL_REZERWA ? fsWolne() - NL_REZERWA : 0), p = miejsce / 3;
+  uint32_t wl = nlWolneMail(), miejsce = nlBytes + (wl > NL_REZERWA ? wl - NL_REZERWA : 0), p = miejsce / 3;
   return p < 102400UL ? 102400UL : p > MAIL_ZIP_MAX ? MAIL_ZIP_MAX : p;
 }
 static uint32_t mailNiewyslane() {                    // szacunek: srednia wielkosc kawalka x liczba niewyslanych
@@ -4895,6 +5809,9 @@ void mailService() {                                 // rdzen 0
   else {
     if (!mailWl()) return;
     if (flashCzeka()) return;                                                // start wezla: mail (zapis logu na flash) po nim
+    static uint32_t chkMs = 0;                                               // od 0.77: warunki maila automatycznego co 5 s, nie w kazdym obiegu
+    if (chkMs && millis() - chkMs < 5000UL) return;
+    chkMs = millis() | 1;
     if (mailProbaMs && millis() - mailProbaMs < 900000UL) return;            // po bledzie ponowna proba za 15 min
     bool pelnyNiedawno = mailPelnyMs && millis() - mailPelnyMs < 3600000UL;   // komplet najwyzej raz na godzine
     if (alarmIle && millis() - alarmOdMs > 120000UL && (!alarmMailMs || millis() - alarmMailMs > 900000UL)) {
@@ -4903,29 +5820,38 @@ void mailService() {                                 // rdzen 0
       for (uint8_t i = 0; i < alarmIle; i++) { bool byl = false; for (uint8_t j = 0; j < i; j++) if (!strcmp(alarmy[i].ip, alarmy[j].ip)) byl = true; if (!byl) ileIp++; }
       rodzaj = ileIp == 1 ? "ALARM: nieudane logowanie z " + String(alarmy[0].ip) : "ALARM: nieudane logowania z " + String(ileIp) + " adresów";
     }
-    else if (cfg.mailOkres < 0) return;                                       // -1: logi automatycznie nie, tylko na zadanie
-    else if (mailStartMs && millis() - mailStartMs > 120000UL && !pelnyNiedawno) { tryb = 1; powod = "restart wezla"; rodzaj = "Logi po restarcie węzła"; }
+    else if (cfg.mailOkres == -1) return;                                     // -1: logi automatycznie nie, tylko na zadanie
+    else if (cfg.mailOkres != -2 && mailStartMs && millis() - mailStartMs > 120000UL && !pelnyNiedawno) { tryb = 1; powod = "restart wezla"; rodzaj = "Logi po restarcie węzła"; }   // -2 (od 0.81): bez kompletow, tylko przyrost
     else if (!pelnyNiedawno && mailOkresMinal()) {
       tryb = 1; powod = cfg.mailOkres == 1 ? "raport dzienny" : "raport tygodniowy";
       rodzaj = cfg.mailOkres == 1 ? "Raport dzienny – logi" : "Raport tygodniowy – logi";
     }
+    else if (zdOdMaila >= (malyOk ? 8192u : 24576u)) {                       // od 0.82: zdarzenia Pico (2 pliki, rotacja) - mail, zanim najstarsze znikna
+      tryb = 0; powod = "zebraly sie zdarzenia Pico - wysylka przed ich rotacja"; rodzaj = "Zdarzenia Pico i log węzła";
+    }
     else if (cfg.logFlash && mailNiewyslane() >= mailProg()) {
       tryb = 0; powod = "zebrala sie 1/3 miejsca na logi wezla"; rodzaj = "Log węzła";
     }
-    else if (cfg.logFlash && mailNr <= nlFirst && nlFirst < nlNext && fsWolne() <= NL_REZERWA + 96 * 1024) {
+    else if (cfg.logFlash && mailNr <= nlFirst && nlFirst < nlNext && nlWolneMail() <= NL_REZERWA + 96 * 1024) {
       tryb = 0; powod = "miejsce na logi wezla sie konczy - najstarsze zostana usuniete"; rodzaj = "Log węzła przed rotacją";
     } else return;
+  }
+  if (!netDostep()) {                                // brak internetu: mail czeka (na zadanie tez - wyjdzie po powrocie)
+    if (mailZLory) { mailZLory = false; queueLora("PICO: brak internetu - logi wysle mailem po jego powrocie", 0); }
+    return;
   }
   mailTeraz = false; mailProbaMs = millis() | 1;
   String err;
   bool lora = mailZLory && tryb == 2; if (tryb == 2) mailZLory = false;
   if (mailWyslij(tryb, powod, rodzaj, err)) {
     mailProbaMs = 0; if (tryb == 1 || tryb == 2) mailStartMs = 0;
+    if (tryb != 3) zdOdMaila = 0;                    // zdarzenia poszly w zalaczniku
     if (tryb == 3) { alarmIle = 0; alarmOdMs = 0; alarmMailMs = millis() | 1; }
     if (lora) queueLora("PICO: logi wyslane mailem do " + cfg.mailDo, 0);
     return;
   }
   logf("[MAIL] BLAD (%s): %s\n", powod, err.c_str());
+  if (err.startsWith("brak polaczenia") && !netProblem("mail")) { if (tryb == 2) mailTeraz = true; return; }   // brak internetu: po powrocie od nowa
   if (lora) { queueLora("PICO: BLAD WYSLIJ_LOGI - " + err, 0); return; }
   if (tryb < 2 && (!mailLoraMs || millis() - mailLoraMs > 86400000UL)) {
     mailLoraMs = millis() | 1;
@@ -5389,7 +6315,9 @@ bool ethStart() {
   return true;
 }
 
+void xfMtxInit();
 void setup() {
+  xfMtxInit();                    // blokada zewnetrznego flasha (oba rdzenie) - przed pierwszym uzyciem
   pmEarlyBoot();                  // POWMAN: czy to pobudka ze snu (przed wszystkim, co dotyka rejestrow POWMAN)
   if (!LittleFS.begin()) { logText("[PICO] LittleFS nie dal sie zamontowac - FORMATOWANIE (ustawienia utracone)\n");
                            LittleFS.format(); LittleFS.begin(); }
@@ -5432,6 +6360,12 @@ void setup() {
   logf("[PICO] Przyczyna startu: %s\n", bootReason);
   bool naZadanie = rp2040.getResetReason() == RP2040::WDT_RESET && watchdog_hw->scratch[2] == PLANNED_MAGIC;
   watchdog_hw->scratch[2] = 0;
+  {                                                   // petla restartow: 3 niezlecone restarty z watchdoga z rzedu -> bez zewnetrznego flasha
+    uint32_t r = watchdog_hw->scratch[5], n = (r >> 16) == 0xB007u ? (r & 0xFFFFu) : 0;
+    n = (rp2040.getResetReason() == RP2040::WDT_RESET && !naZadanie) ? n + 1 : 0;
+    watchdog_hw->scratch[5] = 0xB0070000u | (n & 0xFFFFu);
+    xfAwaryjnie = n >= 3;
+  }
   sesjePrzywroc(naZadanie || rp2040.getResetReason() == RP2040::SOFT_RESET);   // sesje sprzed planowanego restartu (zanik zasilania = brak)
   if (rp2040.getResetReason() == RP2040::WDT_RESET && !naZadanie && !pmWoke) {
     logText("[PICO] *** START PO RESTARCIE Z WATCHDOGA ***\n");
@@ -5482,7 +6416,7 @@ void setup() {
     if (p1 > 0 && p2 > p1) {
       etapStart = t.substring(0, p1).toInt(); etapStartProba = t.substring(p1 + 1, p2).toInt();
       strncpy(etapStartCzas, t.substring(p2 + 1).c_str(), sizeof(etapStartCzas) - 1);
-      etapPkgOk = LittleFS.exists(PKG_OK_PATH);
+      etapPkgOk = fsP(PKG_OK_PATH).exists(PKG_OK_PATH);
       logf("[PICO] Dziennik flashowania: przerwany etap %d (%s), dotychczasowe ponowienia %d, pakiet na Pico: %s\n", etapStart,
            etapStart == 1 ? "zapis obrazow" : "konfiguracja", etapStartProba, etapPkgOk ? "jest" : "BRAK");
     } else if (t.length()) logText("[PICO] Dziennik flashowania nieczytelny - pomijam\n");
@@ -5499,7 +6433,19 @@ void setup() {
   loadSettings();
   if (ustPrzeniesione) { saveSettings(); ustPrzeniesione = false; }   // zmiana przy przejsciu na nowa wersje - zapis na stale
   rstPinIdle();                   // pin resetu wezla w stanie nieaktywnym od startu
-  xfWykryj();                     // zewnetrzny flash SPI na GP4-7 (jesli jest)
+  if (xfAwaryjnie) logText("[PICO] *** 3 restarty z watchdoga z rzedu krotko po starcie - ZEWNETRZNY FLASH WYLACZONY AWARYJNIE (wlacza go test-zew-flash albo zlecony restart) ***\n");
+  else xfWykryj();                // zewnetrzny flash SPI na GP4-7 (jesli jest)
+  xfUstaw("start"); pkgUstalGdzie();   // system plikow na ukladzie: montowanie / formatowanie / test (ZEW_FLASH = AUTO)
+  mailWczytaj(); mailStanOk = true;      // stan wysylki logow mailem z miejsca logow (na ukladzie - po jego starcie)
+  if (xfStan == 1 && XfFS.exists(PKG_TMP)) { XfFS.remove(PKG_TMP); logText("[PICO] Usunieto niedokonczony odbior pakietu (plik tymczasowy) - poprzedni pakiet bez zmian\n"); }
+  if (fsP(PKG_PATH).exists(PKG_PATH) && !fsP(PKG_OK_PATH).exists(PKG_OK_PATH) && !etapStart) {   // przerwany odbior (np. zanik zasilania)
+    uint32_t r = 0; { File f = fsP(PKG_PATH).open(PKG_PATH, "r"); if (f) { r = f.size(); f.close(); } }
+    pkgUsunWszedzie(); if (slot2Jest()) slotyZamien(); loadPkgMode();
+    logf("[PICO] Usunieto niekompletny pakiet (%lu KB, odbior przerwany) - wyslij go ponownie\n", (unsigned long)(r / 1024));
+  }
+  if (etapStart && !etapPkgOk && fsP(PKG_OK_PATH).exists(PKG_OK_PATH)) {   // przerwane flashowanie: pakiet na zewnetrznym flashu widac dopiero po jego starcie
+    etapPkgOk = true; logText("[PICO] Dziennik flashowania: pakiet jest na zewnetrznym flashu - dokonczenie mozliwe\n");
+  }
   rp2040.wdt_begin(8000);         // wczesniej: laczenie STA moze trwac do 30 s (karmione w petli)
   core1Beat = millis();
   vsysService(true);              // napiecie zasilania przed wlaczeniem Wi-Fi
@@ -5513,7 +6459,7 @@ void setup() {
     logf("[PICO] Tryb sieci: %s - Wi-Fi wylaczone (awaryjnie: komenda LoRa WLACZ_PICO albo WLACZ_TRYB_AP)\n", cfg.netMode.c_str());
   }
 
-  server.collectHeaders("If-None-Match", "Cookie", "X-Sid", "X-Auth-Token", "X-Klient", "X-Licznik", "X-Podpis", "X-Chunk-SHA", "X-Total-Size", "X-Total-CRC", "X-Offset", "X-Chunk-CRC", "X-Time", "X-Target", "X-Plytka", "X-Plytka-Hw");
+  server.collectHeaders("If-None-Match", "Cookie", "X-Sid", "X-Auth-Token", "X-Klient", "X-Licznik", "X-Podpis", "X-Chunk-SHA", "X-Total-Size", "X-Total-CRC", "X-Offset", "X-Chunk-CRC", "X-Time", "X-Target", "X-Plytka", "X-Plytka-Hw", "X-Tresc");
   server.on("/", []() {                              // strona glowna: adres spoza listy dostaje tylko odmowe
     String ip = klientIp();
     if (!ipDozwolone(ip)) { ipOdmowa(ip); server.sendHeader("Connection", "close"); server.send(403, "text/plain", "Adres IP " + ip + " niedozwolony"); return; }
@@ -5560,8 +6506,8 @@ void setup() {
     server.send(200, "text/plain", byl ? "Tryb POWMAN wylaczony - Pico pracuje normalnie" : "Tryb POWMAN nie byl wlaczony"); });
   server.on("/rst_test", HTTP_POST, [akcja]() { if (cfg.rstPin < 0) { server.send(400, "text/plain", "Pin resetu wylaczony (-1) - ustaw go w ustawieniach"); return; }
     akcja(8, "Impuls na pinie resetu wyslany - opis w zdarzeniach Pico"); });
-  server.on("/pkg_crc",  []() { if (!needAuth()) return;
-    server.send(200, "text/plain", LittleFS.exists(PKG_OK_PATH) ? readFileStr(PKG_OK_PATH) : String("")); });
+  server.on("/pkg_crc",  []() { if (!needAuth()) return; pkgOstatniNa1();
+    server.send(200, "text/plain", fsP(PKG_OK_PATH).exists(PKG_OK_PATH) ? readFileStr(PKG_OK_PATH) : String("")); });
   server.on("/logcollect", HTTP_POST, []() { if (!needAuth()) return;
     cfg.logOn = server.arg("on") == "1"; saveSettings();
     logf("[PICO] Zbieranie logow ESP32-S3: %s\n", cfg.logOn ? "WLACZONE" : "WYLACZONE");
@@ -5637,9 +6583,26 @@ void setup() {
     queueLora("PICO: " + odp + " (kontrola plytki, ze strony/skryptu)", 0);
     server.send(200, "text/plain", "Kontrola plytki: " + odp + " (wpis w zdarzeniach, powiadomienie LoRa). Teraz flashuj pakiet.");
   });
+  server.on("/xftest", HTTP_POST, []() {            // test-zew-flash: wykrycie, test, przy wyniku OK wlaczenie ukladu
+    if (!authOk()) return;
+    if (upActive || fwState == 1) { server.send(409, "text/plain", "Trwa odbior pakietu albo wgrywanie - test zewnetrznego flasha pozniej"); return; }
+    String w = xfTestReczny();
+    server.send(xfStan == 1 ? 200 : 409, "text/plain", w);
+  });
+  server.on("/pkg_tresc", []() { if (!needAuth()) return;          // "nr crc_zawartosci" dla pakietow na Pico
+    int o[2], n = pkgKolejnosc(o); String w;
+    for (int i = 0; i < n; i++) { String t = infoLine(metaTxt(o[i]), "tresc="); if (t.length() > 6) w += String(i + 1) + " " + t.substring(6) + "\n"; }
+    server.send(200, "text/plain", w); });
+  server.on("/pakiety", []() { if (needAuth()) { if (server.hasArg("swiezy")) pklSwiezy = true; server.sendHeader("Connection", "close"); server.send(200, "text/plain", pakietLista(false)); } });
+  server.on("/pakiet_akcja", HTTP_POST, []() {
+    if (!authOk()) return;
+    String odp; int r = pakietAkcjaK(server.arg("kt"), server.arg("co"), server.arg("wymus") == "1", odp);
+    if (r == 1) logf("[PICO] Odmowa (%s %s): %s\n", server.arg("co").c_str(), server.arg("kt").c_str(), odp.c_str());
+    server.send(r == 0 ? 200 : r == 2 ? 428 : 409, "text/plain", (r == 0 ? "Pico: " : "Odmowa: ") + odp);
+  });
   server.on("/pakiet_usun", HTTP_POST, []() {
     if (!authOk()) return;
-    String odp; bool ok = pakietUsun(odp);
+    pkgOstatniNa1(); String odp; bool ok = pakietUsun(odp);
     server.send(ok ? 200 : 409, "text/plain", (ok ? "Pico: " : "Odmowa: ") + odp);
   });
   server.on("/wezel_zapomnij", HTTP_POST, []() {
@@ -5937,7 +6900,8 @@ void plannedReboot() { watchdog_hw->scratch[2] = PLANNED_MAGIC; rp2040.reboot();
 // zglasza sie na USB od nowa (rdzen 0 dziala dalej, slad "praca normalna"). Ratunek bez restartu Pico:
 //  1) po 3 s ciszy: rdzen 0 wylacza zrodla przerwan i resetuje kontroler USB - rdzen 1 wychodzi z przerwania
 //     i sam odbudowuje host USB (usbRatunek w loop1),
-//  2) po 6 s ciszy: twardy restart rdzenia 1 (od setup1, host USB od zera),
+//  2) po 6 s ciszy: twardy restart rdzenia 1 (od setup1, impuls zasilania wezla GP22, host USB od zera);
+//     gdy rdzen 1 stanal w starcie hosta USB (CR_USB_INIT), krok 1 jest pomijany - restart od razu po 3 s,
 //  3) dalej cisza: watchdog nie jest karmiony (od 7 s) - restart Pico ok. 15 s od zawieszenia.
 // Bicia rdzenia 1 nie podrabiamy - jesli ratunek nie pomoze, watchdog zawsze zadziala.
 // Najwyzej 3 epizody na 30 min - przy powtarzalnej awarii lepszy pelny restart Pico.
@@ -5960,6 +6924,13 @@ void core1Check() {
     uint32_t c = watchdog_hw->scratch[0] & 0xFF;
     logf("[PICO] *** Rdzen 1 (USB) stoi od %lu ms (krok: %s, sesja 4403: %s) - reset kontrolera USB ***\n",
          (unsigned long)ile, c < sizeof(CRUMB_NAMES) / sizeof(CRUMB_NAMES[0]) ? CRUMB_NAMES[c] : "?", brActive ? "tak" : "nie");
+    if (c == CR_USB_INIT) {                    // zawieszenie w starcie hosta USB: reset kontrolera nie pomaga -
+      etap = 2; c1Ratunek = 0x6000;            // od razu restart rdzenia 1 z impulsem zasilania wezla (GP22)
+      logText("[PICO] *** Zawieszenie w starcie hosta USB - od razu restart rdzenia 1 i reset wezla ***\n");
+      c1Restart = true;
+      rp2040.restartCore1();
+      return;
+    }
     usbRatunek = true;
     usb_hw->inte = 0;                          // koniec przerwan USB - rdzen 1 wychodzi z obslugi przerwania
     reset_block(RESETS_RESET_USBCTRL_BITS);
@@ -6042,7 +7013,7 @@ static uint32_t zasRam10 = 0;                           // wolny RAM 10 min po s
 static uint32_t zasProbki[7]; static uint8_t zasNp = 0; // wolny RAM w spoczynku, co godzine (ostatnie 7)
 static uint32_t zasOstrz[4] = {0, 0, 0, 0};             // czas ostatniego ostrzezenia: RAM, wyciek, petla, flash
 static uint16_t zasIle = 0;                             // liczba ostrzezen od startu
-static uint32_t zasFlashWolne() { FSInfo fi; LittleFS.info(fi); return (uint32_t)(fi.totalBytes - fi.usedBytes); }
+static uint32_t zasFlashWolne() { FSInfo fi; lfsInfo(fi); return (uint32_t)(fi.totalBytes - fi.usedBytes); }
 static String obciazenieTxt() {
   uint32_t tot = rp2040.getTotalHeap(), uz = rp2040.getUsedHeap();
   return " | RAM: " + String(uz / 1024) + "/" + String(tot / 1024) + " KB zajete (min. wolne " +
@@ -6053,7 +7024,7 @@ static String obciazenieTxt() {
 String zasobyTxt() {                                    // komenda LoRa ZASOBY i wpis co 3 h (zapas: wolne / calosc)
   uint32_t wol = rp2040.getFreeHeap(), tot = rp2040.getTotalHeap();
   uint32_t mn = ramMinWolne == 0xFFFFFFFF ? wol : ramMinWolne;
-  FSInfo fi; LittleFS.info(fi);
+  FSInfo fi; lfsInfo(fi);
   String t = "PICO zasoby: RAM wolne " + String(wol / 1024) + "/" + String(tot / 1024) + " KB (" + String(tot ? wol * 100 / tot : 0) +
              "%), min " + String(mn / 1024) + " KB (" + String(tot ? mn * 100 / tot : 0) + "%)";
   if (zasRam10) t += ", po 10 min " + String(zasRam10 / 1024);
@@ -6372,7 +7343,7 @@ void loop() {
   usbPowrotService();
   crumb0(C0_LORA); loraCmdService(); crumb0(C0_INNE);
   if (upActive && millis() - upLastMs > 180000) {          // przerwany odbior: zwolnij Pico po 3 min ciszy (skrypt ponawia kawalek po <= 40 s, np. przez wolny VPN)
-    upActive = false; if (upFile) upFile.close(); LittleFS.remove(upPath);
+    upActive = false; if (upFile) upFile.close(); fsP(upPath).remove(upPath);
     strcpy(fwMsg, "odbior przerwany");
     logf("[AUDYT] %s ODBIOR PRZERWANY - 3 min bez fragmentu, niepelny plik usuniety\n", upIp.c_str());
   }
@@ -6393,7 +7364,9 @@ void loop() {
   plytkaService();
   crumb0(C0_MAIL); mailService();
   crumb0(C0_MQTT); mqttService(); crumb0(C0_INNE);
-  if (picoRebootAt && (int32_t)(millis() - picoRebootAt) > 0) { flushLogToFlash("restart Pico", true); sesjeZapiszRestart(); plannedReboot(); }
+  crumb0(C0_SIEC); internetService(); crumb0(C0_INNE);
+  if ((watchdog_hw->scratch[5] & 0xFFFFu) && millis() > 180000UL) watchdog_hw->scratch[5] = 0xB0070000u;   // 3 min stabilnie: licznik restartow od zera
+  if (picoRebootAt && (int32_t)(millis() - picoRebootAt) > 0) { crumb0(C0_LOGFLASH); flushLogToFlash("restart Pico", true); sesjeZapiszRestart(); plannedReboot(); }
   { static uint32_t tZd = 0;                          // zdarzenia na flash najpozniej po 10 s (nie tylko co godzine) - nie gina przy naglym restarcie
     if (fsReady && plogTotal != plogSaved && millis() - tZd > 10000 && fwState != 1 && !upActive && !flashCzeka()) { tZd = millis(); crumb0(C0_ZDARZ); zdFlushPub(); } }
   crumb0(C0_PRACA);
@@ -6760,7 +7733,16 @@ static String statusLine() {
 void loraCmdService() {
   if (!cmdPending) return;
   String msg = cmdBuf; uint32_t from = cmdFrom; cmdPending = false;
+  struct LcKoniec { ~LcKoniec() { lcIdx = -1; } } lcKoniec; lcIdx = -1;
   msg.trim();
+  bool adresowana = false;                                   // od 0.73: "@adres KOMENDA" - tylko to Pico, "@* KOMENDA" - wszystkie
+  if (msg.startsWith("@")) {
+    int sp = msg.indexOf(' '); String a = sp > 0 ? msg.substring(1, sp) : msg.substring(1); a.toLowerCase();
+    char pe[10]; snprintf(pe, sizeof(pe), "%08lx", (unsigned long)logNodeNum); if (a.startsWith("!")) a = a.substring(1);
+    if (a != "*" && a != loraAdres() && a != cfg.nazwa && !(logNodeNum && a == pe)) return;   // do innego Pico (adres, nazwa albo pelny ID wezla)
+    adresowana = true; msg = sp > 0 ? msg.substring(sp + 1) : String(""); msg.trim();
+    if (!msg.length()) return;
+  }
   // Komenda ustawiajaca: KLUCZ:wartosc albo KLUCZ=wartosc (wartosc bez separatora i spacji z brzegow)
   int c1 = msg.indexOf(':'), c2 = msg.indexOf('=');
   int sep = c1 < 0 ? c2 : (c2 < 0 ? c1 : min(c1, c2));
@@ -6768,6 +7750,11 @@ void loraCmdService() {
   if (sep > 0) { key = msg.substring(0, sep); key.trim(); if (key.indexOf(' ') < 0) { val = msg.substring(sep + 1); val.trim(); hasVal = true; } }
   if (!hasVal) { int sp = msg.indexOf(' '); key = sp > 0 ? msg.substring(0, sp) : msg; }
   key.toUpperCase();
+  for (int i = 0; i < 8; i++) {                              // zmieniona nazwa komendy krytycznej -> wewnetrzna; domyslna wtedy nie dziala
+    if (!cfg.krt[i].length()) continue;
+    if (key == cfg.krt[i]) { key = KRT_DEF[i]; lcIdx = i; break; }
+    if (key == KRT_DEF[i]) { key = ""; break; }
+  }
   // Wartosc w cudzyslowie: "..." albo z klawiatury telefonu „...” / “...” - wtedy spacje w srodku i na brzegach zostaja
   if (hasVal) {
     static const char* const QO[] = { "\"", "\xE2\x80\x9E", "\xE2\x80\x9C", "\xE2\x80\x9D" };
@@ -6787,18 +7774,29 @@ void loraCmdService() {
   bool dl = hasVal && key == "POBIERZ_INTERNET", upd = !hasVal && key == "AKTUALIZUJ_INTERNET";
   bool spij = key == "USPIJ_POWMAN", dgr = key == "DOWNGRADE", rst = key == "RESTART_PICO", pw = key == "PORT_WEZLA";
   bool sol = !hasVal && key == "SOL", str = key == "STRONA", zas = !hasVal && key == "ZASOBY", ipl = key == "INNA_PLYTKA",
-       wyl = !hasVal && key == "WYSLIJ_LOGI", trm = !hasVal && key == "TERMOSTAT", upk = key == "USUN_PAKIET", mbk = !hasVal && key == "MODBUS";
-  if (setIdx < 0 && cmdIdx < 0 && !help && !wersje && !dl && !upd && !spij && !dgr && !rst && !pw && !sol && !str && !zas && !ipl && !wyl && !trm && !upk && !mbk) return;   // zwykla wiadomosc na kanale
+       wyl = !hasVal && key == "WYSLIJ_LOGI", trm = !hasVal && key == "TERMOSTAT", upk = key == "USUN_PAKIET", mbk = !hasVal && key == "MODBUS",
+       pkl = !hasVal && key == "PAKIETY", wpw = key == "WGRAJ_PEWNY";
+  if (setIdx < 0 && cmdIdx < 0 && !help && !wersje && !dl && !upd && !spij && !dgr && !rst && !pw && !sol && !str && !zas && !ipl && !wyl && !trm && !upk && !mbk && !pkl && !wpw) return;   // zwykla wiadomosc na kanale
   if (!senderAllowed(from)) { logf("[PICO] Komenda od niedozwolonego nadawcy !%08lx - pominieta\n", (unsigned long)from); return; }
+  if (cfg.adrWymag && !adresowana && !(help || wersje || zas || trm || mbk || pkl || sol || cmdIdx == 4)) {   // kilka Pico na kanale: zmiany tylko z adresem
+    logf("[PICO] Komenda LoRa %s od !%08lx bez adresu - pominieta (wymagane @%s)\n", key.c_str(), (unsigned long)from, loraAdres().c_str());
+    queueLora("PICO: komenda wymaga adresu - @" + loraAdres() + " KOMENDA", 0); return;
+  }
   logf("[AUDYT] LoRa !%08lx KOMENDA %s\n", (unsigned long)from, key.c_str());
   { char k[20]; snprintf(k, sizeof(k), "LoRa !%08lx", (unsigned long)from); if (dl || upd) opKto = k; }
   pmExtend();                                                // komenda w czasie czuwania POWMAN przedluza czuwanie
   if (zas) { queueLora(zasobyTxt(), 0); return; }
   if (trm) { queueLora("PICO " + termTxt(), 0); return; }
   if (mbk) { queueLora("PICO " + mbTxt(), 0); return; }
+  if (pkl) { String l = pakietLista(true); queueLora("PICO pakiety: " + (l.length() ? l : String("brak")), 0); return; }
+  if (wpw) {                                                 // pelne wgranie pakietu pewnego - z potwierdzeniem
+    String co = val == "FULL" ? "wgraj" : val == "UPDATE" ? "update" : val == "KONFIG" ? "cfg" : val == "OTA" ? "ota" : "";
+    if (!co.length()) { queueLora("PICO: WGRAJ_PEWNY:FULL (cala instalacja, 3-5 min) / :UPDATE (sam program) / :KONFIG (ustawienia) / :OTA - z pakietu pewnego", 0); return; }
+    pewnyCo = co; return;
+  }
   if (upk) {                                                 // celowo z potwierdzeniem: pakiet to awaryjne firmware
     if (val != "TAK") { queueLora("PICO: USUN_PAKIET:TAK usuwa pakiet firmware z Pico (awaryjne firmware) - wiecej miejsca na logi", 0); return; }
-    String odp; bool ok = pakietUsun(odp);
+    pkgOstatniNa1(); String odp; bool ok = pakietUsun(odp);
     queueLora(String("PICO: ") + (ok ? "" : "BLAD USUN_PAKIET - ") + odp, 0); return;
   }
   if (wyl) {                                                 // logi mailem na zadanie (tez przy wylaczonej wysylce automatycznej)
@@ -6869,13 +7867,15 @@ void loraCmdService() {
   }
   char r[120] = "";
   if (help) {
-    String l = "PICO komendy: HELP";
-    for (int i = 0; i < 5; i++) l += ", " + cfg.cmd[i];
-    l += ", WERSJE, ZASOBY, USPIJ_POWMAN, RESTART_PICO, DOWNGRADE, INNA_PLYTKA, WYSLIJ_LOGI, TERMOSTAT, MODBUS, USUN_PAKIET:TAK, AKTUALIZUJ_INTERNET, SOL, STRONA:WL/WYL";
+    auto K = [](int i) { return cfg.krt[i].length() ? String("?") : String(KRT_DEF[i]); };   // zmienione nazwy nie ida w eter
+    String l = String("PICO komendy") + (cfg.adrWymag ? " (adres @" + loraAdres() + ")" : "") + ": HELP";
+    for (int i = 0; i < 5; i++) l += ", " + (cfg.cmd[i] == CMD_DEF[i] ? cfg.cmd[i] : String("?"));
+    l += ", WERSJE, ZASOBY, USPIJ_POWMAN, " + K(7) + ", " + K(2) + ", " + K(5) + ", WYSLIJ_LOGI, TERMOSTAT, MODBUS, PAKIETY, " + K(3) +
+         (cfg.krt[3].length() ? "" : ":FULL|UPDATE|KONFIG|OTA") + ", " + K(4) + (cfg.krt[4].length() ? "" : ":TAK") + ", " + K(0) + ", SOL, STRONA:WL/WYL";
     if (l.length() > 195) { int c = l.lastIndexOf(", ", 190); queueLora(l.substring(0, c), 0); l = "PICO komendy c.d.: " + l.substring(c + 2); }
     queueLora(l, 0);                                         // 1/5: komendy (przy dlugich nazwach w dwoch wiadomosciach)
     queueLora("PICO ustawienia: AP_SSID:, AP_PWD:, STA_SSID:, STA_PWD:, MODE_WIFI:, TRYB_SIECI:, IPW:, IPE:, ETH_SPI:, FILTR_NODE:, ADRES_URL:, BRAK_ODPOWIEDZI:, "
-              "IP_DOZWOLONE:, HOP:, POBIERZ_INTERNET:typ:PIASEK", 0);   // 2/5
+              "IP_DOZWOLONE:, HOP:, " + (cfg.krt[1].length() ? String("?") : String("POBIERZ_INTERNET:typ:PIASEK")), 0);   // 2/5
     queueLora(statusLine(), 0);                              // 3/5: Wi-Fi
     queueLora(String("PICO: filtr wezlow: ") + (cfg.senders.length() ? cfg.senders : String("wszyscy")) + "; BRAK_ODPOWIEDZI: " +
               (cfg.brakOdp ? String(cfg.brakOdp) + " min, pin resetu " + (cfg.rstPin >= 0 ? "GP" + String(cfg.rstPin) : String("brak"))
@@ -7305,12 +8305,17 @@ static String urlHost(const String& u) {
 static bool httpOpen(HTTPClient& http, const String& url, String& err) {
   String host = urlHost(url), plik = url.substring(url.lastIndexOf('/') + 1);
   IPAddress ip;
-  if (!host.length() || !WiFi.hostByName(host.c_str(), ip)) { err = "DNS: nie znaleziono serwera " + host + " (adres albo brak internetu)"; return false; }
+  if (!netDostep()) { err = "brak internetu (" + netTestOpis + ") - ponow po jego powrocie"; return false; }
+  if (!host.length() || !WiFi.hostByName(host.c_str(), ip)) {
+    err = netProblem("pobieranie z internetu") ? "DNS: nie znaleziono serwera " + host + " (zly adres?)" : "brak internetu (" + netTestOpis + ")";
+    return false;
+  }
   http.setTimeout(20000);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   if (url.startsWith("https://")) http.setInsecure();      // szyfrowanie bez sprawdzania certyfikatu - chroni podpis
   if (!http.begin(url)) { err = "zly adres"; return false; }
   int code = http.GET();
+  if (code < 0 && !netProblem("pobieranie z internetu")) { http.end(); err = "brak internetu (" + netTestOpis + ")"; return false; }
   if (code == HTTPC_ERROR_CONNECTION_FAILED)
     err = url.startsWith("https://") ? "brak polaczenia z " + host + " (port 443) albo serwer nie obsluguje TLS 1.2 - sprobuj http://"
                                      : "serwer " + host + " nie odpowiada (port 80)";
@@ -7374,23 +8379,25 @@ bool netDownload(int typ) {
     return netFail(String("pakiet ze skryptu ") + (skr.length() ? skr : String("<0.24")) + ", Pico ma " + PICO_VERSION +
                    " - przygotuj pliki skryptem " + PICO_VERSION);
   if (shaTxt.length() != 64) return netFail("mtnod.txt bez sumy SHA-256 - przygotuj pliki skryptem " + String(PICO_VERSION));
-  if (size < 1024 || size > 3000000) return netFail("nietypowy rozmiar pliku");
+  if (size < 1024 || size > (typ != 2 && xfStan == 1 ? xfRozm : 3000000UL)) return netFail("nietypowy rozmiar pliku");
   String url = plik.startsWith("http://") || plik.startsWith("https://") ? plik : cfg.url.substring(0, cfg.url.lastIndexOf('/') + 1) + plik;
   // miejsce: usun to, co zostanie zastapione; jesli dalej za malo - takze drugi rodzaj pliku
   const char* dest = typ == 2 ? PICO_DL_PATH : PKG_PATH;
   LittleFS.remove(DL_INFO_PATH);
   if (typ == 2) LittleFS.remove(PICO_DL_PATH);
-  else { LittleFS.remove(PKG_OK_PATH); LittleFS.remove(PKG_PATH); LittleFS.remove(PKG_INFO_PATH); LittleFS.remove(ETAP_PATH); loadPkgMode(); }
-  logZwolnij(size + 65536);                                  // miejsce kosztem najstarszych logow wezla
-  FSInfo fi; LittleFS.info(fi);
+  else { pkgPrzedNowym(); pkgUsunWszedzie(); LittleFS.remove(ETAP_PATH); loadPkgMode(); }
+  FS& cel = typ != 2 && xfStan == 1 ? XfFS : LittleFS;      // pakiet wezla na zewnetrzny flash, gdy aktywny
+  logZwolnij(size + 65536, &cel);                            // miejsce kosztem najstarszych logow wezla
+  FSInfo fi; cel.info(fi);
   if (size + 65536 > fi.totalBytes - fi.usedBytes) {
-    if (typ == 2) { LittleFS.remove(PKG_OK_PATH); LittleFS.remove(PKG_PATH); LittleFS.remove(PKG_INFO_PATH); loadPkgMode(); }
+    if (typ == 2) { pkgUsunWewn(); loadPkgMode(); }
     else LittleFS.remove(PICO_DL_PATH);
-    LittleFS.info(fi);
+    cel.info(fi);
     if (size + 65536 > fi.totalBytes - fi.usedBytes)
       return netFail(String("brak miejsca: ") + size / 1024 + " KB, wolne " + (uint32_t)((fi.totalBytes - fi.usedBytes) / 1024) + " KB");
   }
   // pobieranie z liczeniem CRC
+  if (typ != 2) cfgpStart(crc, size); else cfgpStop();
   logf("[PICO] Internet: %s %s, %lu KB\n", DL_TYPES[typ], wer.c_str(), (unsigned long)(size / 1024));
   uint32_t got = 0, c = 0xFFFFFFFF, t = millis(), t0 = millis();
   Sha256 dsha; shaInit(dsha);                              // SHA-256 pobieranego pliku (CRC32 da sie podrobic)
@@ -7398,7 +8405,7 @@ bool netDownload(int typ) {
   {
     HTTPClient http; if (!httpOpen(http, url, err)) return netFail(err);
     WiFiClient* st = http.getStreamPtr();
-    File f = LittleFS.open(dest, "w");
+    File f = fsP(dest).open(dest, "w");
     if (!f) { http.end(); return netFail("nie mozna utworzyc pliku"); }
     int lastPct = -1;
     while (got < size && millis() - t < 20000) {
@@ -7408,20 +8415,28 @@ bool netDownload(int typ) {
       size_t n = st->readBytes(dlBuf, av < sizeof(dlBuf) ? av : sizeof(dlBuf));
       if (!n) continue;
       if (got + n > size) { got = size + 1; break; }
-      if (f.write(dlBuf, n) != n) { f.close(); http.end(); LittleFS.remove(dest); return netFail("blad zapisu do pamieci Pico"); }
-      c = crc32Calc(c, dlBuf, n); shaUpd(dsha, dlBuf, n); got += n; t = millis();
+      if (got == 0 && typ != 2) {                          // naglowek pakietu w calosci w pierwszym kawalku (szyfrowanie konfiguracji)
+        uint32_t chce = size < 512 ? size : 512;
+        while (n < chce && millis() - t < 5000) { rp2040.wdt_reset(); size_t a2 = st->available(); if (a2) n += st->readBytes(dlBuf + n, a2 < chce - n ? a2 : chce - n); else delay(2); }
+      }
+      c = crc32Calc(c, dlBuf, n); shaUpd(dsha, dlBuf, n);
+      if (typ != 2) cfgpKawalek(dlBuf, n, got);
+      if (f.write(dlBuf, n) != n) { f.close(); http.end(); cfgpStop(); fsP(dest).remove(dest); return netFail("blad zapisu do pamieci Pico"); }
+      got += n; t = millis();
       int pct = (int)((uint64_t)got * 10 / size);
       if (pct != lastPct) { lastPct = pct; logf("[PICO] Internet: %lu/%lu KB\n", (unsigned long)(got / 1024), (unsigned long)(size / 1024)); }
     }
     f.close(); http.end();
   }
-  if (got != size || (~c) != crc) { LittleFS.remove(dest); return netFail(String("plik niezgodny (") + got + "/" + size + " B, CRC) - usuniety"); }
+  bool dlZasz = typ != 2 && cfgpStop();
+  if (got != size || (~c) != crc) { fsP(dest).remove(dest); return netFail(String("plik niezgodny (") + got + "/" + size + " B, CRC) - usuniety"); }
   { uint8_t d[32]; shaFin(dsha, d);
-    if (!ctEq(hexStr(d, 32), shaTxt)) { LittleFS.remove(dest); return netFail("suma SHA-256 pliku niezgodna z podpisanym mtnod.txt - plik usuniety"); } }
+    if (!ctEq(hexStr(d, 32), shaTxt)) { fsP(dest).remove(dest); return netFail("suma SHA-256 pliku niezgodna z podpisanym mtnod.txt - plik usuniety"); } }
   // ponowny odczyt z pamieci Pico
   c = 0xFFFFFFFF; got = 0;
-  { File f = LittleFS.open(dest, "r"); size_t n; while (f && (n = f.read(dlBuf, sizeof(dlBuf))) > 0) { c = crc32Calc(c, dlBuf, n); got += n; rp2040.wdt_reset(); } if (f) f.close(); }
-  if (got != size || (~c) != crc) { LittleFS.remove(dest); return netFail("kontrola po zapisie niezgodna - plik usuniety"); }
+  if (typ != 2) { if (pkgCrcPlik(dest, crc, &got)) c = ~crc; }
+  else { File f = fsP(dest).open(dest, "r"); size_t n; while (f && (n = f.read(dlBuf, sizeof(dlBuf))) > 0) { c = crc32Calc(c, dlBuf, n); got += n; rp2040.wdt_reset(); } if (f) f.close(); }
+  if (got != size || (~c) != crc) { fsP(dest).remove(dest); return netFail("kontrola po zapisie niezgodna - plik usuniety"); }
   if (typ != 2) {                                       // klucz do zaszyfrowanej konfiguracji (jesli jest) + kontrola
     uint8_t hb[32], ks[32], km[32];
     if (hexBytes(cfg.tokHash, hb, 32)) {
@@ -7429,18 +8444,20 @@ bool netDownload(int typ) {
       hmacSha256((const char*)hb, 32, a.c_str(), a.length(), ks); hmacSha256((const char*)hb, 32, b2.c_str(), b2.length(), km);
       File kf = LittleFS.open(CFGX_KEY_PATH, "w"); if (kf) { kf.print(hexStr(ks, 32) + hexStr(km, 32)); kf.close(); }
     }
-    File pf = LittleFS.open(dest, "r"); PkgHdr ph; bool zasz = false; uint32_t zp = 0, zl = 0;
+    File pf = fsP(dest).open(dest, "r"); PkgHdr ph; bool zasz = false; uint32_t zp = 0, zl = 0;
     if (pf && pf.read((uint8_t*)&ph, sizeof(ph)) == sizeof(ph) && ph.count <= 8)
       for (int i = 0; i < ph.count; i++) { PkgEnt pe; if (pf.read((uint8_t*)&pe, sizeof(pe)) == sizeof(pe) && pe.offset == CFGX_OFFSET) { zasz = true; zp = pe.dataPos; zl = pe.csize; } }
     if (zasz) {
       String e2;
       bool ok = cfgxOdszyfruj(pf, zp, zl, e2);
       LittleFS.remove(CFGX_DEC_PATH);
-      if (!ok) { pf.close(); LittleFS.remove(dest); LittleFS.remove(CFGX_KEY_PATH); return netFail("konfiguracja w pakiecie: " + e2 + " - plik usuniety"); }
+      if (!ok) { pf.close(); fsP(dest).remove(dest); LittleFS.remove(CFGX_KEY_PATH); return netFail("konfiguracja w pakiecie: " + e2 + " - plik usuniety"); }
       logText("[PICO] Internet: konfiguracja w pakiecie zaszyfrowana - klucz z hasla i piasku OK\n");
     } else LittleFS.remove(CFGX_KEY_PATH);
     if (pf) pf.close();
-    File m = LittleFS.open(PKG_OK_PATH, "w"); if (m) { m.print(crc, HEX); m.close(); }
+    if (dlZasz) logText("[PICO] Konfiguracja w pakiecie zaszyfrowana kluczem Pico\n");
+    metaZapisz(1, pkgNastNr(), false, false);
+    File m = fsP(PKG_OK_PATH).open(PKG_OK_PATH, "w"); if (m) { m.print(crc, HEX); m.close(); }
     savePkgInfo(); loadPkgMode();
   }
   { File m = LittleFS.open(DL_INFO_PATH, "w"); if (m) { m.printf("%s|%s|%lu|%s", DL_TYPES[typ], wer.c_str(), (unsigned long)size, crcTxt.c_str()); m.close(); } }
@@ -7450,6 +8467,7 @@ bool netDownload(int typ) {
   return true;
 }
 void netUpdate() {
+  pkgOstatniNa1();
   String di = readFileStr(DL_INFO_PATH); di.trim();
   int p1 = di.indexOf('|'), p2 = di.indexOf('|', p1 + 1), p3 = di.indexOf('|', p2 + 1);
   if (p1 < 0 || p2 < 0 || p3 < 0) { queueLora("PICO: BLAD - nic nie pobrano (najpierw POBIERZ_INTERNET:...)", 0); return; }
@@ -7477,7 +8495,7 @@ void netUpdate() {
     picoRebootAt = millis() + 25000;                       // czas na wyslanie odpowiedzi LoRa
     return;
   }
-  if (!LittleFS.exists(PKG_OK_PATH)) { queueLora("PICO: BLAD - brak pobranego pakietu", 0); return; }
+  if (!fsP(PKG_OK_PATH).exists(PKG_OK_PATH)) { queueLora("PICO: BLAD - brak pobranego pakietu", 0); return; }
   { String ok = readFileStr(PKG_OK_PATH); ok.trim();
     if (strtoul(ok.c_str(), nullptr, 16) != crc) { queueLora("PICO: BLAD - pakiet na Pico jest inny niz pobrany, pobierz ponownie", 0); return; } }
   if (!heltecMounted) { queueLora("PICO: BLAD - wezel nie jest podlaczony do USB", 0); return; }
@@ -7487,13 +8505,22 @@ void netUpdate() {
 }
 // Rdzen 0: obsluga komend internetowych i opoznionego startu wgrywania
 void netService() {
+  if (fsReady && fwState != 1 && !upActive && (!nlKalOk || nlKalGen != pklGen || millis() - nlKalMs > 3600000UL)) nlKalibruj();   // od 0.84
+  xfUzService();
+  { static uint32_t genZ = 0;                         // od 0.79: lista pakietow przygotowana w tle (po starcie i po zmianie) - strona dostaje ja od razu
+    if (genZ != pklGen && millis() > 15000UL && fwState != 1 && !upActive) { genZ = pklGen; pakietLista(false); } }
   if (dlReq >= 0) { int t = dlReq; netDownload(t); dlReq = -1; }
   if (updReq) { updReq = false; netUpdate(); }
+  if (pkgWgranyFlag) { pkgWgranyFlag = false; metaZapisz(1, metaInt(1, "nr="), true, metaInt(1, "pewny="));
+    { String p = infoLine(readFileStr(PKG_INFO_PATH), "partycje:"); File o = (xfStan == 1 ? XfFS : LittleFS).open(WEZEL_PART, "w"); if (o) { o.print(p); o.close(); } }
+    logText("[PICO] Pakiet wgrany w calosci - mozna go oznaczyc jako pewny\n"); }
+  if (pewnyCo.length()) { String co = pewnyCo; pewnyCo = ""; String o; opKto = "LoRa WGRAJ_PEWNY"; bool ok = pakietAkcja("pewny", co, false, o); queueLora(String("PICO: ") + (ok ? "" : "BLAD WGRAJ_PEWNY - ") + o, 0); }
   if (pendingFlashAt && (int32_t)(millis() - pendingFlashAt) >= 0 && (loraQn == 0 || millis() - pendingFlashAt > 30000)) {
     pendingFlashAt = 0;
     if (fwState == 1 || !heltecMounted) { queueLora("PICO: BLAD - wgrywanie nie ruszylo (wezel odlaczony albo inna operacja)", 0); return; }
     char now[24]; nowStr(now, sizeof(now));
     strncpy(opTime, now, sizeof(opTime) - 1);
+    flTylkoOta = false; flTylkoApp = false;
     fwState = 1; fwPct = 0; strcpy(fwMsg, "zlecone (z internetu)");
     reqCmd = 6;
     logText("[PICO] Internet: start wgrywania pobranego pakietu\n");
