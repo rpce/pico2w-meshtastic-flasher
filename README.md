@@ -27,11 +27,11 @@ Raspberry Pi Pico 2 W podłączone przez USB do węzła Meshtastic na ESP32-S3 p
 - Kontrola płytki: Pico nie wgra firmware innej płytki niż podłączony węzeł (nazwa builda i model sprzętu) – odmowa już na początku wysyłania, nic nie jest usuwane.
 - Logi mailem (SMTP z TLS): po restarcie węzła, co tydzień/codziennie, przed rotacją, na żądanie (strona, skrypt, LoRa) i alarm o nieudanym logowaniu z adresem IP.
 - Termostat na GP15 (grzałka/wentylator) z histerezą, blokadą 60 s między przełączeniami i stanem awaryjnym.
-- Modbus RTU przez konwerter TTL↔RS485 (GP0/GP1/GP2), do 8 odczytów jako telemetria Meshtastic (**nieprzetestowany**).
+- Modbus RTU przez konwerter TTL↔RS485 (GP0/GP1/GP2), do 8 odczytów jako telemetria Meshtastic – sprawdzony ze skryptem testowym (symulator czujnika).
 - Ustawienia i zdarzenia w osobnym małym systemie plików, zapis bezpieczny (plik tymczasowy + kopia); stała sesja API z węzłem – komendy LoRa działają niezależnie od logu węzła (firmware 2.8.x).
 
 - Nazwa Pico (`http://NAZWA.local`), widoczna w mailach, zdarzeniach i komunikatach LoRa.
-- Port węzła 4403 – aplikacja Meshtastic przez sieć (**eksperymentalne i niestabilne**).
+- Port węzła 4403 – aplikacja Meshtastic przez sieć (**eksperymentalne**: podgląd węzła działa, zapis ustawień z aplikacji jest niestabilny).
 - Pośrednik MQTT (proxy to client) i węzły z Wi-Fi w AP Pico (porty 4404+, przekaźnik MQTT, NTP, multicast).
 - Ratowanie rdzenia USB bez restartu Pico, a w ostateczności watchdog – Pico nie zostaje zawieszone na stałe.
 - Zapis podglądu w przeglądarce, samonaprawa dużego systemu plików.
@@ -80,14 +80,14 @@ Program Pico i skrypt mają zawsze ten sam numer wersji – używaj ich w parze.
 - Wyjście resetu węzła: **GP22 (pin 29)** – steruje modułem z tranzystorem/MOSFET albo wyłącznikiem **TPS2552D** / **TPS2553DBVR** (schematy w `docs/`).
 - Opcjonalnie pobudka z POWMAN pinem **GP14** z wolnego GPIO węzła (Remote Hardware).
 - Wyjście termostatu: **GP15 (pin 20)** przez MOSFET albo moduł przekaźnika.
-- Modbus: UART TTL 3,3 V – **GP0 (pin 1) TX, GP1 (pin 2) RX, GP2 (pin 4) DE/RE** – do konwertera TTL↔RS485 (moduł na 3,3 V) – **nieprzetestowane**.
+- Modbus: UART TTL 3,3 V – **GP0 (pin 1) TX, GP1 (pin 2) RX, GP2 (pin 4) DE/RE** – do konwertera TTL↔RS485 (moduł na 3,3 V) – sprawdzone ze skryptem testowym.
 - Ethernet: W5500-mini (GP8–GP13) albo HAT W5100S (GP16–GP21) – sprawdzony z W5500.
 - Opcjonalny zewnętrzny flash SPI (np. Winbond W25Q64): DO → GP4, CS → GP5, CLK → GP6, DI → GP7, 3V3 z pinu 36, GND pin 8.
 
 **Moduły (dokumentacja producentów):**
 - WIZnet Ethernet HAT (W5100S): https://docs.wiznet.io/Product/Open-Source-Hardware/wiznet_ethernet_hat
 - WIZnet W5500 (moduły W5500-mini): https://docs.wiznet.io/Product/iEthernet/W5500/overview
-- W25Q64 – pamięć flash SPI 64 Mbit (Winbond); dowolny moduł z wyprowadzeniami CS, DO, DI, CLK, 3V3, GND.
+- W25Q64 – pamięć flash SPI 64 Mbit (Winbond); dowolny moduł z wyprowadzeniami CS, DO, DI, CLK, 3V3, GND. Użyty w projekcie moduł: https://elektroweb.pl/pl/pamieci/899-pamiec-flash-w25q64-64mbit-spi.html
 
 
 ## Jak zabezpieczony jest program
@@ -191,7 +191,7 @@ Main features:
 - Node log collection: compressed history on flash, node boot logs, Pico event log; download from the web page or the script, or by e-mail (SMTP/TLS, also incremental).
 - LoRa text commands only on a private channel with a 256-bit key; addressing with `@address` when several Picos share a channel; critical commands can be renamed.
 - Signed updates from your own web server (`mtnod.txt` signed with HMAC-SHA256, SHA-256 per package, encrypted node configuration).
-- Node watchdog (API check, USB host restart, RTS reset, reset pulse on GP22), POWMAN deep sleep, thermostat output, Modbus RTU (untested), MQTT client proxy, experimental TCP port 4403 for the Meshtastic app.
+- Node watchdog (API check, USB host restart, RTS reset, reset pulse on GP22), POWMAN deep sleep, thermostat output, Modbus RTU (tested with a sensor simulator script), MQTT client proxy, experimental TCP port 4403 for the Meshtastic app (viewing works, saving settings from the app is unstable).
 - Web page with login (the password never travels over the network, requests are signed), Wi-Fi AP/STA, Ethernet W5500 / W5100S.
 
 The web interface, LoRa commands and the manual are in Polish for now; an English translation is planned. Precompiled `pico2w_flasher_<version>.uf2` / `.bin` files are in [Releases](https://github.com/rpce/pico2w-meshtastic-flasher/releases). Build: Arduino IDE with the earlephilhower RP2040/RP2350 core **6.3.2**, USB Stack *Adafruit TinyUSB Host (native)*, Flash Size *4MB (Sketch: 1MB, FS: 3MB)*, patched TinyUSB files (see the manual). Wiring: see the schematic above. Never publish your node YAML/.cfg files (private keys, channel keys); do not forward ports 80/4403 – use a VPN.
