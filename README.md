@@ -1,6 +1,6 @@
 # Pico2W flasher – zdalny flasher i zbieracz logów dla węzła Meshtastic (ESP32-S3)
 
-**Aktualna wersja: 0.56**
+**Aktualna wersja: 0.84**
 
 - **Pomysłodawca projektu:** Rafał Cichosz (rpc)
 - **Kodowanie:** Claude Opus 5.5
@@ -34,9 +34,13 @@ Raspberry Pi Pico 2 W podłączone przez USB do węzła Meshtastic na ESP32-S3 p
 - Port węzła 4403 – aplikacja Meshtastic przez sieć (**eksperymentalne i niestabilne**).
 - Pośrednik MQTT (proxy to client) i węzły z Wi-Fi w AP Pico (porty 4404+, przekaźnik MQTT, NTP, multicast).
 - Ratowanie rdzenia USB bez restartu Pico, a w ostateczności watchdog – Pico nie zostaje zawieszone na stałe.
-- Zapis podglądu w przeglądarce, wykrywanie zewnętrznego flasha SPI (GP4–GP7), samonaprawa dużego systemu plików.
+- Zapis podglądu w przeglądarce, samonaprawa dużego systemu plików.
+- Zewnętrzny flash SPI (np. W25Q64 na GP4–GP7): pakiety firmware i logi węzła (kilka MB historii), test i samonaprawa.
+- Pakiety firmware na Pico (dwa na zewnętrznym flashu): ponowne wgranie bez wysyłania – pełna instalacja, sam program bez kasowania, konfiguracja, OTA; pakiet sprawdzony na węźle można oznaczyć jako *pewny* (awaryjne firmware, także przez LoRa `WGRAJ_PEWNY`).
+- Kilka Pico na jednym kanale: komendy `@adres KOMENDA` / `@* KOMENDA`; komendy krytyczne z własnymi nazwami.
+- Wykrywanie braku internetu (MQTT, maile i pobieranie wstrzymane do powrotu), logi mailem także przyrostowo, mail ze zdarzeniami Pico przed ich rotacją.
 
-Pełny opis: [docs/Pico2W_flasher_instrukcja_0.56.pdf](docs/Pico2W_flasher_instrukcja_0.56.pdf)
+Pełny opis: [docs/pico2w_flasher_instrukcja_0.84.pdf](docs/pico2w_flasher_instrukcja_0.84.pdf)
 
 ## Pliki
 
@@ -48,7 +52,7 @@ Pełny opis: [docs/Pico2W_flasher_instrukcja_0.56.pdf](docs/Pico2W_flasher_instr
 | `docs/` | instrukcja PDF i schematy |
 | `CHANGELOG.md` | dziennik zmian |
 
-Gotowe pliki `pico2w_flasher_<wersja>.uf2` (pierwsze wgranie) i `pico2w_flasher_<wersja>.bin` (aktualizacja Pico, np. `--pico-fw pico2w_flasher_0.56.bin`) są w zakładce [Releases](https://github.com/rpce/pico2w-meshtastic-flasher/releases).
+Gotowe pliki `pico2w_flasher_<wersja>.uf2` (pierwsze wgranie) i `pico2w_flasher_<wersja>.bin` (aktualizacja Pico, np. `--pico-fw pico2w_flasher_0.84.bin`) są w zakładce [Releases](https://github.com/rpce/pico2w-meshtastic-flasher/releases).
 
 Program Pico i skrypt mają zawsze ten sam numer wersji – używaj ich w parze.
 
@@ -70,17 +74,21 @@ Program Pico i skrypt mają zawsze ten sam numer wersji – używaj ich w parze.
 
 ## Sprzęt
 
+![Schemat podłączeń Pico 2 W](docs/schemat_pico2w.svg)
+
 - Zasilanie 5 V (5,2 V przy diodzie Schottky'ego), min. 2,4 A, do VSYS (pin 39) i GND (pin 38); VSYS z VBUS (pin 40) przez diodę, mostek albo wyłącznik TPS2552D/TPS2553.
 - Wyjście resetu węzła: **GP22 (pin 29)** – steruje modułem z tranzystorem/MOSFET albo wyłącznikiem **TPS2552D** / **TPS2553DBVR** (schematy w `docs/`).
 - Opcjonalnie pobudka z POWMAN pinem **GP14** z wolnego GPIO węzła (Remote Hardware).
 - Wyjście termostatu: **GP15 (pin 20)** przez MOSFET albo moduł przekaźnika.
 - Modbus: UART TTL 3,3 V – **GP0 (pin 1) TX, GP1 (pin 2) RX, GP2 (pin 4) DE/RE** – do konwertera TTL↔RS485 (moduł na 3,3 V) – **nieprzetestowane**.
 - Ethernet: W5500-mini (GP8–GP13) albo HAT W5100S (GP16–GP21) – sprawdzony z W5500.
-- Opcjonalny zewnętrzny flash SPI: DO → GP4, CS → GP5, CLK → GP6, DI → GP7 (na razie tylko wykrywanie).
+- Opcjonalny zewnętrzny flash SPI (np. Winbond W25Q64): DO → GP4, CS → GP5, CLK → GP6, DI → GP7, 3V3 z pinu 36, GND pin 8.
 
-## English summary
+**Moduły (dokumentacja producentów):**
+- WIZnet Ethernet HAT (W5100S): https://docs.wiznet.io/Product/Open-Source-Hardware/wiznet_ethernet_hat
+- WIZnet W5500 (moduły W5500-mini): https://docs.wiznet.io/Product/iEthernet/W5500/overview
+- W25Q64 – pamięć flash SPI 64 Mbit (Winbond); dowolny moduł z wyprowadzeniami CS, DO, DI, CLK, 3V3, GND.
 
-A Raspberry Pi Pico 2 W acts as a USB host for an ESP32-S3 Meshtastic node mounted in a hard-to-reach place. You can flash Meshtastic firmware and configuration remotely over Wi-Fi, collect node logs (including boot logs), control the Pico with LoRa text commands on a private 256-bit channel, pull signed updates from your own web server and put the Pico into POWMAN deep sleep for solar nodes. Requests are signed (HMAC-SHA256), the node configuration on the server is encrypted. The user interface and documentation are in Polish. Precompiled files are in Releases.
 
 ## Jak zabezpieczony jest program
 
@@ -119,6 +127,7 @@ A Raspberry Pi Pico 2 W acts as a USB host for an ESP32-S3 Meshtastic node mount
   - zestaw z tym samym lub starszym znacznikiem czasu niż ostatnio przyjęty jest odrzucany.
 - **Firmware węzła wgrywane tylko przez USB** z pakietu sprawdzonego na Pico. LoRa nigdy nie przesyła firmware, może jedynie zlecić pobranie podpisanego pakietu.
 - **Aktualizacja Pico:** przed wgraniem sprawdzana jest wersja zapisana w pliku `.bin` i suma kontrolna.
+- **Konfiguracja węzła w pakiecie na Pico** jest szyfrowana kluczem Pico już w trakcie odbioru (zewnętrzny flash łatwo odczytać po wylutowaniu).
 
 ### Komendy LoRa
 - Komendy są przyjmowane **tylko na kanale prywatnym z kluczem 256-bit** (Pico sprawdza to w konfiguracji węzła). Na innym kanale komendy są ignorowane, a raporty LoRa wyłączone.
@@ -128,7 +137,9 @@ A Raspberry Pi Pico 2 W acts as a USB host for an ESP32-S3 Meshtastic node mount
   - pakiet przyszedł na kanale komend;
   - linie nie przyszły w tej samej chwili co treść innej wiadomości;
   - kanał komend jest prywatny.
-- **Komendy ryzykowne wymagają potwierdzenia `:TAK`:** `USPIJ_POWMAN`, `RESTART_PICO`, `DOWNGRADE`.
+- **Komendy ryzykowne wymagają potwierdzenia `:TAK`:** `USPIJ_POWMAN`, `RESTART_PICO`, `DOWNGRADE`, `USUN_PAKIET`.
+- **Komendy krytyczne z własną nazwą:** 8 komend (aktualizacja z internetu, pobieranie, downgrade, wgranie pakietu pewnego, usunięcie pakietu, inna płytka, port węzła, restart Pico) można przemianować; domyślna nazwa przestaje wtedy działać, a `HELP` pokazuje `?`.
+- **Kilka Pico na kanale:** opcja wymagania adresu `@adres` dla komend zmieniających – komenda bez adresu nie zadziała przypadkiem na wszystkich Pico.
 - Hasła ustawiane przez LoRa nie są zapisywane w logach. **Hasła strony nie da się zmienić przez LoRa.**
 
 ### Port węzła TCP 4403 (aplikacja Meshtastic / CLI / VCOM)
@@ -145,7 +156,7 @@ A Raspberry Pi Pico 2 W acts as a USB host for an ESP32-S3 Meshtastic node mount
   [AUDYT] 192.168.1.50 skrypt FLASH START
   [AUDYT] 192.168.1.50 skrypt OK - operacja na wezle - ...
   [AUDYT] 192.168.1.70 strona LOGIN BLAD - zle haslo (1/5)
-  [AUDYT] LoRa !a312d782 KOMENDA PORT_WEZLA
+  [AUDYT] LoRa !3a4b5c6d KOMENDA PORT_WEZLA
   ```
 - Rejestrowane są:
   - logowania (udane i nieudane) oraz wylogowania;
@@ -167,6 +178,24 @@ A Raspberry Pi Pico 2 W acts as a USB host for an ESP32-S3 Meshtastic node mount
 ### Odrzucone
 - Klucz sprzętowy YubiKey i inne metody MFA (TOTP, OTP, OAuth): wymagają domeny albo internetu i zegara, a Pico często pracuje bez internetu.
 
+## English
+
+**Current version: 0.84** · Project idea: Rafał Cichosz (rpc) · Code: Claude Opus 5.5 · License: MIT
+
+A Raspberry Pi Pico 2 W acts as a USB host for an ESP32-S3 Meshtastic node (USB 303A:1001, e.g. Heltec V3/V4, XIAO ESP32-S3) mounted in a hard-to-reach place such as a mast or a chimney. It works with stock Meshtastic firmware.
+
+Main features:
+
+- Remote flashing over Wi-Fi or Ethernet with the `wyslij_firmware.py` script: full install (factory + OTA + LittleFS), app-only update, OTA only, configuration only (from a YAML or `.cfg` backup). Every package is stored and verified on the Pico first; an interrupted flash is resumed after a power loss.
+- Firmware packages kept on the Pico (two on an optional external SPI flash such as a W25Q64): re-flash without uploading, mark a known-good package as *sure* (emergency firmware), flash it by a LoRa command.
+- Node log collection: compressed history on flash, node boot logs, Pico event log; download from the web page or the script, or by e-mail (SMTP/TLS, also incremental).
+- LoRa text commands only on a private channel with a 256-bit key; addressing with `@address` when several Picos share a channel; critical commands can be renamed.
+- Signed updates from your own web server (`mtnod.txt` signed with HMAC-SHA256, SHA-256 per package, encrypted node configuration).
+- Node watchdog (API check, USB host restart, RTS reset, reset pulse on GP22), POWMAN deep sleep, thermostat output, Modbus RTU (untested), MQTT client proxy, experimental TCP port 4403 for the Meshtastic app.
+- Web page with login (the password never travels over the network, requests are signed), Wi-Fi AP/STA, Ethernet W5500 / W5100S.
+
+The web interface, LoRa commands and the manual are in Polish for now; an English translation is planned. Precompiled `pico2w_flasher_<version>.uf2` / `.bin` files are in [Releases](https://github.com/rpce/pico2w-meshtastic-flasher/releases). Build: Arduino IDE with the earlephilhower RP2040/RP2350 core **6.3.2**, USB Stack *Adafruit TinyUSB Host (native)*, Flash Size *4MB (Sketch: 1MB, FS: 3MB)*, patched TinyUSB files (see the manual). Wiring: see the schematic above. Never publish your node YAML/.cfg files (private keys, channel keys); do not forward ports 80/4403 – use a VPN.
+
 ---
 
-Licencja: MIT.
+Licencja: MIT. Schematy w `docs/` to rysunki własne projektu (MIT).

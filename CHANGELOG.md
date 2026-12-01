@@ -4,6 +4,138 @@ Program Pico i skrypt `wyslij_firmware.py` mają zawsze ten sam numer wersji.
 
 Pomysłodawca projektu: Rafał Cichosz (rpc) · Kodowanie: Claude Opus 5.5
 
+## [0.84] – 2026-12-01
+### Zmienione
+- Spis wolnego miejsca na logi w RAM: jeden przegląd systemu plików (kalibracja przy starcie, po zmianie pakietów i co godzinę, tylko w spokojnej chwili), potem doliczanie i odejmowanie przy zapisie i usuwaniu kawałków logu. Wymuszony przegląd, gdy spis mówi „brak miejsca” – najwyżej raz na minutę. Nic nie jest zapisywane na flash; po restarcie i pobudce z POWMAN spis odtwarza się jednym przeglądem.
+- W czasie przeglądu dużego układu watchdog jest karmiony (najwyżej 30 s) – także większe układy flash nie restartują Pico.
+
+### Poprawione
+- Restarty z watchdoga na Pico z zewnętrznym flashem przy rotacji logów (wielokrotny przegląd systemu plików).
+
+## [0.83] – 2026-12-01
+### Zmienione
+- Wolne miejsce liczone raz na zapis kawałka logu zamiast przy każdym sprawdzeniu.
+
+## [0.82] – 2026-12-01
+### Dodane
+- Mail „Zdarzenia Pico i log węzła”, gdy od ostatniego maila zebrało się ok. 8 KB zdarzeń Pico (24 KB bez małego FS) – zanim rotacja zdarzeń usunie najstarsze.
+
+## [0.81] – 2026-12-01
+### Dodane
+- Logi mailem: tryb „tylko nowe logi” (`MAIL_KOMPLET=-2`) – bez kompletów, mail po zebraniu 1/3 miejsca i przed rotacją, każdy fragment logu raz. Rotacja nigdy nie czeka na mail.
+
+## [0.80] – 2026-12-01
+### Zmienione
+- Zapas wolnego miejsca na zewnętrznym flashu 512 KB (było 64 KB) – LittleFS przy prawie pełnym układzie zwalnia zapis. Flash wewnętrzny: 256 KB.
+
+## [0.79] – 2026-12-01
+### Zmienione
+- Lista pakietów przygotowywana w tle i trzymana w pamięci, liczona od nowa tylko po zmianie pakietów (`?swiezy=1` wymusza odczyt). W czasie wgrywania zawsze z pamięci.
+
+## [0.78] – 2026-12-01
+### Poprawione
+- Wolna strona na Pico z zewnętrznym flashem: warunki maila automatycznego sprawdzane co 5 s, wolne miejsce z pamięci zamiast przeglądu układu w każdym obiegu pętli.
+
+## [0.77] – 2026-12-01
+### Zmienione
+- Zajętość zewnętrznego flasha liczona w tle, status strony z pamięci (najwyżej co 10 s, nigdy w czasie wgrywania i odbioru). Strona ładuje się szybciej: lista pakietów rusza razem ze stanem, układ nie skacze.
+
+## [0.76] – 2026-12-01
+### Dodane
+- *Informacja o wersjach* i `/info`: sekcja „Węzeł teraz” (firmware, nazwa i numer według węzła). Aktualizacja samego programu zapisuje w historii tylko firmware (OTA bez zmian).
+
+## [0.75] – 2026-12-01
+### Poprawione
+- Restart z watchdoga przy CRC w trakcie wgrywania z flasha wewnętrznego: rdzeń 0 nie dotyka LittleFS, gdy rdzeń 1 czyta z niego pakiet (dane strony z pamięci).
+- Strona przy wgrywaniu najpierw się blokuje (pasek *TRWA WGRYWANIE*), a dopiero potem Pico zaczyna operację.
+
+## [0.74] – 2026-12-01
+### Zmienione
+- Odpowiedź na komendę krytyczną wywołaną własną nazwą podaje tę nazwę; w innych komunikatach zmienione nazwy jako `?`.
+
+## [0.73] – 2026-12-01
+### Dodane
+- Komendy krytyczne z nazwą do zmiany (8 komend: `AKTUALIZUJ_INTERNET`, `POBIERZ_INTERNET`, `DOWNGRADE`, `WGRAJ_PEWNY`, `USUN_PAKIET`, `INNA_PLYTKA`, `PORT_WEZLA`, `RESTART_PICO`); zmieniona nazwa wyłącza domyślną, `HELP` pokazuje `?`.
+- Adresowanie komend LoRa: `@adres KOMENDA` (adres z ustawień albo 4 ostatnie znaki numeru węzła; także nazwa i pełne ID) i `@* KOMENDA`. Opcja *Kilka Pico na kanale* (domyślnie wyłączona) wymaga adresu przy komendach zmieniających; komendy informacyjne działają bez adresu.
+
+## [0.72] – 2026-12-01
+### Zmienione
+- Porządek na stronie: grupy ustawień domyślnie zwinięte, ramka *Pakiety* z przyciskami *Downgrade* i *Inna płytka*, port 4403 w wierszu węzła, lista pakietów widoczna także bez zewnętrznego flasha.
+
+### Usunięte
+- Zdublowane przyciski wgrywania nad listą pakietów.
+
+## [0.71] – 2026-12-01
+### Dodane
+- Komenda LoRa `WGRAJ_PEWNY:FULL` / `:UPDATE` / `:KONFIG` / `:OTA` – wgranie z pakietu pewnego.
+
+## [0.70] – 2026-12-01
+### Dodane
+- `--odznacz-pewny` w skrypcie.
+
+## [0.69] – 2026-12-01
+### Zmienione
+- Strona nie jest pobierana od nowa przy każdym wejściu (kontrola wersji u Pico).
+
+## [0.68] – 2026-12-01
+### Poprawione
+- Przerwany odbiór pakietu (np. zanik zasilania): niekompletny pakiet i plik tymczasowy usuwane przy starcie, poprzedni pakiet bez zmian.
+
+## [0.67] – 2026-12-01
+### Poprawione
+- Stan wysyłki maili wczytywany z miejsca logów (po starcie zewnętrznego flasha).
+
+## [0.66] – 2026-12-01
+### Dodane
+- Update (sam program) z pełnego pakietu dzielonego, bez kasowania; kontrola rozkładu partycji względem ostatniej pełnej instalacji.
+- CRC zawartości pakietu ze skryptu – identyczny pakiet nie jest wysyłany ponownie.
+- Zdarzenia Pico i starty węzła w każdym mailu z logami.
+
+## [0.65] – 2026-12-01
+### Dodane
+- Dwa pakiety na zewnętrznym flashu, opis pakietu (numer, wgrany w całości, pewny), oznaczanie pakietu jako pewny; lista i operacje ze strony, skryptu (`--pakiety`, `--z-pakietu`, `--oznacz-pewny`) i LoRa (`PAKIETY`). Samo OTA z pełnego pakietu.
+- `--wgrane-wersje`, `--downgrade`, `--downgrade-factory`, `--update` w skrypcie.
+
+## [0.64] – 2026-12-01
+### Zmienione
+- Konfiguracja w pakiecie szyfrowana już w trakcie odbioru (każdy kawałek przed zapisem).
+
+## [0.63] – 2026-11-30
+### Dodane
+- Konfiguracja węzła w pakiecie na Pico zaszyfrowana kluczem Pico.
+
+## [0.62] – 2026-11-30
+### Dodane
+- Licznik restartów z watchdoga krótko po starcie – ochrona przed pętlą restartów.
+
+## [0.61] – 2026-11-30
+### Dodane
+- Pakiet węzła na zewnętrznym flashu, gdy jest aktywny; nowy pakiet odbierany do pliku tymczasowego, stary zostaje do końca odbioru.
+
+## [0.60] – 2026-11-30
+### Dodane
+- Logi węzła na zewnętrznym flashu, gdy jest aktywny (najnowsze kawałki przenoszone z flasha wewnętrznego).
+
+## [0.59] – 2026-11-30
+### Dodane
+- Kontrola dostępu do internetu (`INTERNET_TEST`): po błędzie usługi test nazwy; brak internetu = MQTT, maile i pobieranie wstrzymane, ponowne testy po 1, 2, 5, potem co 10 min.
+
+## [0.58] – 2026-11-30
+### Dodane
+- Zewnętrzny flash SPI (GP4–GP7): własny system plików LittleFS na układzie. Przy starcie Pico montuje go i robi test zapisu/odczytu; brak systemu plików albo błąd testu → formatowanie i drugi test; dalej błąd → układ wyłączony z komunikatem „USZKODZONY”, Pico pracuje na flashu wewnętrznym. Układy poniżej 1 MB nie są używane. Linia stanu pokazuje zajętość układu.
+- Ustawienie `ZEW_FLASH` (AUTO / WYL) – na stronie w bloku „Zasilanie, zasoby, POWMAN”, w skrypcie `--ustaw ZEW_FLASH=WYL`.
+- test-zew-flash: przycisk „Test zew. flash” na stronie i `--test-zew-flash` w skrypcie. Wykrycie układu od nowa, test, przy błędzie formatowanie; wynik OK włącza układ.
+
+### Zmienione
+- Transmisja do zewnętrznego flasha przez blok PIO (10 MHz) zamiast programowego SPI – szybko i niezależnie od SPI0/SPI1 modułu Ethernet (W5500-mini, nakładka W5100S). Piny bez zmian.
+
+## [0.57] – 2026-11-30
+### Poprawione
+- Ratunek rdzenia 1: gdy rdzeń 1 zawiesił się w starcie hosta USB (krok „restart hosta USB (init)”), Pico pomija reset kontrolera USB (w tym miejscu nie pomagał) i już po 3 s uruchamia rdzeń 1 od nowa z impulsem zasilania węzła na GP22 (EN TPS2553), a host USB startuje 8 s po impulsie.
+
+### Usunięte
+- Klucz `PIN_RESETU` w skrypcie (`--ustaw`, `--pokaz-ustawienia`, pomoc). Pin resetu węzła jest stały: GP22 (pin 29).
+
 ## [0.56] – 2026-11-30
 ### Dodane
 - Zapis podglądu w przeglądarce: wszystko, co przyszło do podglądu zdarzeń Pico i logu (od START), przeglądarka trzyma w pamięci karty i w IndexedDB (do 3 MB na log). Przycisk „Zapisz podgląd” pobiera plik `pico_podglad_<nazwa>.local_<data>.txt` – działa też po zawieszeniu lub restarcie Pico i po odświeżeniu strony. „Wyczyść zapis podglądu” usuwa go z przeglądarki.
