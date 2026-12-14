@@ -1,201 +1,212 @@
-# Pico2W flasher – zdalny flasher i zbieracz logów dla węzła Meshtastic (ESP32-S3)
+# Pico2W flasher – opiekun węzła Meshtastic (ESP32-S3)
 
-**Aktualna wersja: 0.84**
+**Aktualna wersja: 1.00** · Pomysłodawca projektu: Rafał Cichosz (rpc) · Kodowanie: Claude Opus 5.5 · Licencja: MIT
 
-- **Pomysłodawca projektu:** Rafał Cichosz (rpc)
-- **Kodowanie:** Claude Opus 5.5
+![Zestaw: zasilanie PoE, Pico 2 W na płytce z W5500 i węzeł Heltec V4](docs/zdjecia/zestaw_poe_pico_heltec_v4.jpg)
 
-Raspberry Pi Pico 2 W podłączone przez USB do węzła Meshtastic na ESP32-S3 pozwala zdalnie, przez Wi-Fi lub LoRa, wgrać firmware i konfigurację, zbierać logi i pilnować węzła – bez zdejmowania go z masztu albo komina.
+## Po co to jest?
 
-**Obsługiwane węzły:** ESP32-S3 z wbudowanym USB (303A:1001), np. Heltec V3/V4, XIAO ESP32-S3 (+ E22P). Inne układy ESP32 i płytki z mostkiem USB-UART nie są jeszcze obsługiwane.
+Węzeł Meshtastic najlepiej działa wysoko – na maszcie, dachu albo kominie. Kłopot zaczyna się, gdy po aktualizacji przestanie działać albo trzeba go przeinstalować od zera: Meshtastic nie potrafi zdalnie zrobić pełnej instalacji (factory), więc zostaje drabina.
 
-## Funkcje
+**Pico2W flasher** to mały sterownik-opiekun, który siedzi przy węźle i jest z nim połączony jednym kablem USB. Raspberry Pi Pico 2 W:
 
-- Wgrywanie firmware węzła skryptem przez sieć: pełna instalacja (factory + OTA + LittleFS), aktualizacja bez utraty ustawień, samo OTA, sama konfiguracja (z kopii YAML lub `.cfg`).
-- Firmware zawsze trafia najpierw do pamięci Pico i jest sprawdzany, dopiero potem do węzła. Dziennik etapów dokańcza wgrywanie po zaniku zasilania lub restarcie Pico (do 3 prób na etap).
-- Sieć: Wi-Fi AP, Wi-Fi STA (z zapasowym AP), Ethernet W5500-mini albo HAT W5100S (tryb `eth`: Ethernet główny, Wi-Fi zapasowe) albo bez sieci (tylko LoRa).
-- Logi węzła: 96 KB w RAM i historia we flashu Pico **skompresowana (ok. 5×)**, zajmująca wolne miejsce (najstarsze kawałki usuwane, także przed przyjęciem pakietu firmware); opcjonalny filtr linii, zapis do flasha można wyłączyć. Jeden plik do pobrania ze strony lub skryptem. Osobno 2 ostatnie starty węzła i zdarzenia Pico (chronione, także sprzed restartów). Pico samo włącza na węźle opcję Debug log, więc logi płyną także po komendach LoRa.
-- Kontrola zasobów Pico: wolny RAM, obciążenie rdzeni, wolny flash, wykrywanie wycieku pamięci; ostrzeżenia w zdarzeniach i (opcjonalnie) przez LoRa, stan komendą `ZASOBY`.
-- Sterowanie komendami LoRa (lista: `HELP`) wyłącznie na prywatnym kanale z kluczem 256-bit, odpowiedzi z ustawianym hop limit.
-- Pobieranie aktualizacji z własnego serwera (`mtnod.txt` podpisany HMAC, SHA-256 każdego pakietu, zaszyfrowana konfiguracja).
-- Zdalna aktualizacja programu samego Pico z zachowaniem ustawień.
-- Strażnik węzła (`BRAK_ODPOWIEDZI`): sprawdzenie przez API, restart hosta USB, reset RTS, impuls na pinie resetu (**GP22, pin 29**); wynik zgłaszany przez LoRa.
-- Raporty LoRa po włączeniu zasilania, wgraniu firmware i odzyskaniu węzła; dziennik zdarzeń z przyczyną każdego restartu Pico.
-- Tryb POWMAN: głęboki sen Pico (ok. 0,3–1 mA) z pobudką timerem albo pinem GP14.
-- Strona WWW z logowaniem (stronę można wyłączyć komendą `STRONA:WYL`, skrypt działa dalej); te same ustawienia ze strony, skryptu i LoRa.
-- Skrypt `wyslij_firmware.py` (Linux, Windows) do pobrania ze strony Pico – zawsze w wersji zgodnej z programem.
-- Kontrola płytki: Pico nie wgra firmware innej płytki niż podłączony węzeł (nazwa builda i model sprzętu) – odmowa już na początku wysyłania, nic nie jest usuwane.
-- Logi mailem (SMTP z TLS): po restarcie węzła, co tydzień/codziennie, przed rotacją, na żądanie (strona, skrypt, LoRa) i alarm o nieudanym logowaniu z adresem IP.
-- Termostat na GP15 (grzałka/wentylator) z histerezą, blokadą 60 s między przełączeniami i stanem awaryjnym.
-- Modbus RTU przez konwerter TTL↔RS485 (GP0/GP1/GP2), do 8 odczytów jako telemetria Meshtastic – sprawdzony ze skryptem testowym (symulator czujnika).
-- Ustawienia i zdarzenia w osobnym małym systemie plików, zapis bezpieczny (plik tymczasowy + kopia); stała sesja API z węzłem – komendy LoRa działają niezależnie od logu węzła (firmware 2.8.x).
+- trzyma u siebie firmware i konfigurację węzła – zawsze ma czym go naprawić;
+- wgrywa węzeł przez USB, tak jak kabel z komputera, tylko zdalnie;
+- zbiera logi węzła i własne zdarzenia, a w razie kłopotów wysyła je mailem;
+- pilnuje, czy węzeł żyje, i sam próbuje go przywrócić.
 
-- Nazwa Pico (`http://NAZWA.local`), widoczna w mailach, zdarzeniach i komunikatach LoRa.
-- Port węzła 4403 – aplikacja Meshtastic przez sieć (**eksperymentalne**: podgląd węzła działa, zapis ustawień z aplikacji jest niestabilny).
-- Pośrednik MQTT (proxy to client) i węzły z Wi-Fi w AP Pico (porty 4404+, przekaźnik MQTT, NTP, multicast).
-- Ratowanie rdzenia USB bez restartu Pico, a w ostateczności watchdog – Pico nie zostaje zawieszone na stałe.
-- Zapis podglądu w przeglądarce, samonaprawa dużego systemu plików.
-- Zewnętrzny flash SPI (np. W25Q64 na GP4–GP7): pakiety firmware i logi węzła (kilka MB historii), test i samonaprawa.
-- Pakiety firmware na Pico (dwa na zewnętrznym flashu): ponowne wgranie bez wysyłania – pełna instalacja, sam program bez kasowania, konfiguracja, OTA; pakiet sprawdzony na węźle można oznaczyć jako *pewny* (awaryjne firmware, także przez LoRa `WGRAJ_PEWNY`).
-- Kilka Pico na jednym kanale: komendy `@adres KOMENDA` / `@* KOMENDA`; komendy krytyczne z własnymi nazwami.
-- Wykrywanie braku internetu (MQTT, maile i pobieranie wstrzymane do powrotu), logi mailem także przyrostowo, mail ze zdarzeniami Pico przed ich rotacją.
+**Najważniejsze:** zepsuty węzeł naprawiasz **przez sieć** – Ethernet, Wi-Fi albo własną sieć Wi-Fi Pico – i jednym przyciskiem *Wgraj* na pakiecie oznaczonym jako *pewny*. Komendy LoRa są dodatkiem na sytuacje awaryjne: zepsuty węzeł nie przekaże żadnej wiadomości LoRa, ale **inny** węzeł w zasięgu może wydać polecenie Pico (np. `WGRAJ_PEWNY:FULL`).
 
-Pełny opis: [docs/pico2w_flasher_instrukcja_0.84.pdf](docs/pico2w_flasher_instrukcja_0.84.pdf)
+Działa ze **standardowym firmware Meshtastic** – niczego w węźle nie trzeba przerabiać.
+
+### Jak to działa
+
+```
+ Internet / sieć domowa / VPN
+            │  Ethernet (W5500, W5100S) albo Wi-Fi
+            ▼
+   ┌──────────────────┐   strona WWW, skrypt wyslij_firmware.py, maile
+   │   Pico 2 W       │◄──────────────────────────────────────────────
+   │ (pakiety, logi,  │
+   │  strażnik węzła) │
+   └────────┬─────────┘
+            │  USB (dane + zasilanie węzła)
+            ▼
+   ┌──────────────────┐        LoRa         ┌──────────────────┐
+   │ węzeł ESP32-S3   │◄───────────────────►│ inne węzły, Ty   │
+   │ (Meshtastic)     │  komendy awaryjne   │ (kanał prywatny) │
+   └──────────────────┘                     └──────────────────┘
+```
+
+### Co się dzieje, gdy coś pójdzie nie tak
+
+| Sytuacja | Co robi Pico |
+| --- | --- |
+| Węzeł nie działa po aktualizacji | Wchodzisz na stronę Pico i wgrywasz pakiet *pewny* – węzeł wraca do sprawdzonej wersji. |
+| Chcesz wrócić do poprzedniej wersji | *Wgraj* na pakiecie *pewnym* albo LoRa `WGRAJ_PEWNY:UPDATE` – ustawienia węzła zostają. |
+| Nie ma internetu | Pico pracuje dalej lokalnie (logi, strażnik, strona); MQTT, maile i pobieranie ruszają same, gdy internet wróci. |
+| Pico zgubiło sieć | Po 30 s włącza własną sieć Wi-Fi (AP) – poprawiasz ustawienia z telefonu pod masztem. |
+| Zanik zasilania w trakcie wgrywania | Pico pamięta etap wgrywania i po powrocie zasilania dokańcza je samo (do 3 prób). |
+| Węzeł zamilkł | Strażnik sprawdza węzeł przez API, restartuje USB, resetuje węzeł, na końcu odcina mu zasilanie na chwilę (GP22). |
+
+## Co potrafi
+
+- **Wgrywanie węzła przez sieć** skryptem `wyslij_firmware.py` albo ze strony: pełna instalacja (factory + OTA + LittleFS), aktualizacja bez utraty ustawień, samo OTA, sama konfiguracja (z kopii YAML albo `.cfg`).
+- **Pakiety na Pico:** firmware i konfiguracja zostają na Pico, można je wgrać ponownie bez wysyłania; pakiet sprawdzony na węźle oznaczasz jako **pewny** (awaryjne firmware, także przez LoRa).
+- **Bezpieczne wgrywanie:** każdy pakiet jest najpierw zapisany i sprawdzony na Pico (CRC, MD5), kontrola płytki (Pico nie wgra firmware innej płytki), ochrona przed cofnięciem wersji, dziennik etapów odporny na zanik zasilania.
+- **Logi:** logi węzła (także wtedy, gdy aplikacja Meshtastic ich nie pokazuje), starty węzła, zdarzenia Pico z przyczyną każdego restartu; podgląd na stronie, pobieranie, maile (SMTP z TLS).
+- **Strażnik węzła i samego Pico:** ratowanie USB bez restartu, strażnik rdzeni z zapisem miejsca zawieszenia, watchdog – Pico nie zostaje zawieszone na stałe.
+- **Sieć:** Ethernet (W5500 albo HAT W5100S), Wi-Fi STA z zapasowym AP, własny AP; tryb `eth` (Ethernet główny, Wi-Fi zapasowe); prędkość łącza AUTO / 100 / 10 Mb/s.
+- **Aktualizacje z własnego serwera:** podpisany `mtnod.txt` (HMAC-SHA256), SHA-256 każdego pakietu, zaszyfrowana konfiguracja.
+- **Komendy LoRa** wyłącznie na prywatnym kanale z kluczem 256-bit; kilka Pico na jednym kanale (`@adres KOMENDA`).
+- **Zdalna aktualizacja samego Pico** (OTA) z zachowaniem ustawień.
+- **Dodatki:** pośrednik MQTT dla węzła na USB, węzły z Wi-Fi w AP Pico (przekaźnik MQTT, NTP, porty 4404+, multicast – eksperymentalne), tryb oszczędzania POWMAN, termostat na GP15, **bramka Modbus → Meshtastic** (np. licznik energii SDM120M albo czujniki pogodowe jako telemetria), zewnętrzny flash SPI (W25Q) na kilka pakietów i MB logów.
+
+**Obsługiwane węzły:** ESP32-S3 z wbudowanym USB (303A:1001), np. Heltec V3/V4, XIAO ESP32-S3 (+ E22P).
+
+Pełny opis: [docs/pico2w_flasher_instrukcja_1.00.pdf](docs/pico2w_flasher_instrukcja_1.00.pdf) · Bezpieczeństwo: [SECURITY.md](SECURITY.md) · Zmiany: [CHANGELOG.md](CHANGELOG.md)
+
+## Sprzęt – od najprostszego
+
+Nie musisz od razu lutować płytki. Zacznij od najprostszego wariantu i rozbudowuj, gdy będzie potrzeba.
+
+| Poziom | Co potrzebujesz | Sieć | Uwagi |
+| --- | --- | --- | --- |
+| **1. Start** | Pico 2 W, krótki kabel USB, zasilacz 5 V | Wi-Fi (STA albo własny AP) | bez lutowania – z przejściówką USB-C OTG (zasilanie + dane) zasilasz Pico i węzeł z jednego zasilacza |
+| **2. Ethernet „light”** | Pico 2 W + WIZnet Ethernet HAT (W5100S) | Ethernet | trzeba przylutować listwy goldpin; **nie lutuj pinu 40 (VBUS)** – HAT zasilany jest z 3V3 Pico |
+| **3. Płytka z W5500** | płytka-przejściówka z gniazdem USB-C 5 V, moduł W5500, Pico 2 W | Ethernet, np. z rozdzielacza PoE | wersja prosta (dioda albo mostek) i wersja z kluczem **TPS2553** (strażnik odcina zasilanie węzła) |
+
+Płytka v2.0 (prosta) i v3.1 (z TPS2553):
+
+| v2.0 – Pico na płytce | v2.0 – spód z modułem W5500 |
+| --- | --- |
+| ![Płytka v2.0 z Pico 2 W](docs/zdjecia/plytka_v2.0_gora.jpg) | ![Płytka v2.0 od spodu z modułem W5500](docs/zdjecia/plytka_v2.0_spod_w5500.jpg) |
+
+| v3.1 TPS2553 – Pico na płytce | v3.1 – spód z modułem W5500 | v3.1 – gniazda i moduł W5500 |
+| --- | --- | --- |
+| ![Płytka v3.1 z TPS2553](docs/zdjecia/plytka_v3.1_tps2553_gora.jpg) | ![Płytka v3.1 od spodu z modułem W5500](docs/zdjecia/plytka_v3.1_tps2553_spod_w5500.jpg) | ![Płytka v3.1: gniazda i moduł W5500](docs/zdjecia/plytka_v3.1_gniazda_i_modul_w5500.jpg) |
+
+Na płytkach nie ma wariantu z zewnętrznym flashem ani z Modbusem – te moduły podłączasz przewodami (schemat niżej).
+
+![Schemat podłączeń Pico 2 W](docs/schemat_pico2w.svg)
+
+- **Zasilanie** 5 V, min. 2,4 A, do VSYS (pin 39) i GND (pin 38); VSYS z VBUS (pin 40) przez diodę, mostek albo wyłącznik TPS2552D / TPS2553.
+- **Reset / odcięcie zasilania węzła:** GP22 (pin 29). W ustawieniach *Pin resetu węzła* wybierasz rodzaj impulsu:
+  - **TPS2553** (EN aktywne stanem wysokim) → *impuls 0 V (stan niski)*;
+  - **TPS2552D** (EN aktywne stanem niskim) → *impuls 3,3 V (stan wysoki)* – opis tej opcji w menu wymienia tylko MOSFET, ale to właściwy wybór dla TPS2552D.
+- **Ethernet:** W5500-mini na GP8–GP13 (SPI1) albo HAT W5100S na GP16–GP21 (SPI0). Piny się nie pokrywają, więc złe ustawienie modułu niczego nie uszkodzi – Pico włączy wtedy awaryjnie Wi-Fi.
+- **Opcjonalnie:** zewnętrzny flash SPI (W25Q64) na GP4–GP7, Modbus (konwerter TTL↔RS485) na GP0–GP2, termostat GP15, pobudka POWMAN GP14.
+- **Adres MAC** Ethernetu pochodzi z numeru seryjnego Pico (moduły W5500 / W5100S nie mają własnego MAC). Po zmianie modułu Pico zachowuje ten sam MAC i ten sam adres z DHCP.
+
+**Pobór prądu (pomiary autora, bez węzła):** Pico + W5500 + flash – łącze AUTO (100 Mb/s) ok. 100 mA, wymuszone 10 Mb/s ok. 44 mA; w uśpieniu POWMAN 20 mA. Na W5500 warto ustawić 10 Mb/s (po obu stronach kabla). W5100S przy 10 Mb/s nic nie oszczędza.
+
+## Znane problemy w 1.00
+
+- **HAT W5100S – rzadki restart z watchdoga.** Rdzeń sieciowy potrafi utknąć w obsłudze przerwania INT modułu (biblioteka lwIP rdzenia). Pico samo restartuje się po ok. 10 s; dane i wgrywanie są chronione (dziennik etapów). Przy częstych restartach można wyłączyć przerwanie INT (*Przerwanie INT Ethernetu: wyłączone*) – kosztem wolniejszej strony. Na W5500 problemu nie zaobserwowano. Poprawka w przygotowaniu.
+- **HAT W5100S – wymuszona prędkość łącza.** W trybie ręcznym (10 / 100 Mb/s) W5100S wyłącza automatyczne dopasowanie par (auto-MDIX) – z przełącznikiem, który też ma wymuszony port, potrzebny jest kabel skrosowany. Bez łącza w 15 s Pico samo wraca do AUTO i zgłasza to przez LoRa.
+- **HAT W5100S – pobór prądu.** Po nagrzaniu (dłuższa praca, ciepła obudowa, słońce) pobór może wzrosnąć o ok. 50 mA (np. z ~190 do ~240 mA razem z węzłem). To właściwość układu W5100S i jego obwodu na płytce HAT, a nie programu; działania sieci nie zmienia.
+- **Eksperymentalne:** port węzła 4403 (aplikacja Meshtastic przez sieć – podgląd działa, zapis ustawień niestabilny), węzły z Wi-Fi w AP Pico (porty 4404+, multicast).
 
 ## Pliki
 
-| Plik | Opis |
-|---|---|
+| Plik / folder | Opis |
+| --- | --- |
 | `pico2w_flasher_meshtastic/pico2w_flasher_meshtastic.ino` | program Pico 2 W (Arduino) |
-| `pico2w_flasher_meshtastic/skrypt_py.h` | skrypt `wyslij_firmware.py` wkompilowany w program (do pobrania ze strony) |
-| `wyslij_firmware.py` | skrypt na komputer: pakiety, wysyłka, flashowanie, logi, ustawienia |
-| `docs/` | instrukcja PDF i schematy |
-| `CHANGELOG.md` | dziennik zmian |
+| `pico2w_flasher_meshtastic/strona_gz.h`, `skrypt_py.h` | strona WWW i skrypt wkompilowane w program (generowane narzędziami) |
+| `pico2w_flasher_meshtastic/platform.local.txt` | wymagane ustawienia kompilacji (blokada LittleFS, opcjonalne hooki) |
+| `pico2w_flasher_meshtastic/narzedzia/` | narzędzia: `zrob_strone_h.py` / `zrob_skrypt_h.py` (strona i skrypt do `.h`), `zrob_drzewo.py` (drzewo wywołań), `kopia_build.py` (kopia kompilacji i pliki do wydania), `adres.py` (adresy z raportów po restarcie → funkcje, z plikiem `.elf`), `modbus_slave_test.py` (symulator czujnika Modbus RTU do testu), kopia `wyslij_firmware.py` |
+| `pico2w_flasher_meshtastic/analiza/` | `DRZEWO.md` i `drzewo.html` – drzewo wywołań i mapa zmiennych wersji 1.00 (generowane przy kompilacji) |
+| `wyslij_firmware.py` | skrypt na komputer: pakiety, wysyłka, wgrywanie, logi, ustawienia |
+| `patches/` | łatki rdzenia arduino-pico 6.3.2 (TinyUSB, LwipEthernet) |
+| `docs/` | instrukcja PDF, schematy, zdjęcia, projekty płytek |
 
-Gotowe pliki `pico2w_flasher_<wersja>.uf2` (pierwsze wgranie) i `pico2w_flasher_<wersja>.bin` (aktualizacja Pico, np. `--pico-fw pico2w_flasher_0.84.bin`) są w zakładce [Releases](https://github.com/rpce/pico2w-meshtastic-flasher/releases).
+Gotowe pliki są w zakładce [Releases](https://github.com/rpce/pico2w-meshtastic-flasher/releases):
 
-Program Pico i skrypt mają zawsze ten sam numer wersji – używaj ich w parze.
+- `pico2w_flasher_1.00.uf2` – pierwsze wgranie kablem (BOOTSEL);
+- `pico2w_flasher_1.00.bin` – aktualizacja przez sieć: `--pico-fw pico2w_flasher_1.00.bin`;
+- `pico2w_flasher_1.00.elf` – do odczytu adresów z raportów po restarcie (`narzedzia/adres.py`).
+
+Program Pico i skrypt mają zawsze ten sam numer wersji – używaj ich w parze. Skrypt w zgodnej wersji pobierzesz zawsze ze strony Pico.
 
 ## Szybki start
 
-1. Przytrzymaj BOOTSEL, podłącz Pico do komputera i skopiuj plik `pico2w_flasher_<wersja>.uf2` na dysk RP2350.
+1. Przytrzymaj BOOTSEL, podłącz Pico do komputera i skopiuj `pico2w_flasher_1.00.uf2` na dysk RP2350.
 2. Połącz się z siecią Wi-Fi **FlasherMeshtasticPico2W** (hasło `12345678`) i wejdź na `http://192.168.4.1`. Zaloguj się hasłem `MojeBezpieczneHaslo123` – Pico od razu wymusi nowe hasła strony i AP (min. 12 znaków).
 3. Podłącz węzeł ESP32-S3 kablem USB do Pico.
 4. Na węźle ustaw kanał komend jako **prywatny z kluczem 256-bit**.
 5. Pobierz skrypt ze strony Pico i uruchom `python3 wyslij_firmware.py --help` (Windows: `py wyslij_firmware.py --help`). Skrypt sam tworzy środowisko `~/.pico_meshtastic_env` z biblioteką meshtastic.
+6. Wyślij pierwszy pakiet i oznacz go jako *pewny*, gdy węzeł działa – od tej chwili masz czym go naprawić.
 
 ## Kompilacja
 
-- Arduino IDE, pakiet płytek Raspberry Pi Pico/RP2040/RP2350 (earlephilhower) **6.3.2** – 6.4.0 nie linkuje projektu.
+- Arduino IDE z pakietem płytek **Raspberry Pi Pico/RP2040/RP2350 (earlephilhower) w wersji 6.3.2**. Inne wersje nie są obsługiwane (6.4.0 nie linkuje projektu, na 6.5.0 każdy reset USB węzła resetuje Pico).
 - Płytka: Raspberry Pi Pico 2 W; USB Stack: **Adafruit TinyUSB Host (native)**; Flash Size: **4MB (Sketch: 1MB, FS: 3MB)**.
-- Łatki biblioteki TinyUSB (`tusb_config_rp2040.h`, `hcd_rp2040.c`, `rp2040_usb.c`) – opis w instrukcji.
-- `skrypt_py.h` musi leżeć w folderze szkicu obok `.ino` i mieć tę samą wersję, inaczej kompilacja zatrzyma się z komunikatem.
+- **Łatki rdzenia** z folderu `patches/` (opis w `patches/README.md`): TinyUSB (`tusb_config_rp2040.h`, `hcd_rp2040.c`, `rp2040_usb.c`) i `LwipEthernet.cpp`.
+- **`platform.local.txt`** skopiuj do `%LOCALAPPDATA%\Arduino15\packages\rp2040\hardware\rp2040\6.3.2\` (Linux: `~/.arduino15/packages/rp2040/hardware/rp2040/6.3.2/`). Bez linii z blokadą LittleFS kompilacja celowo kończy się błędem `undefined reference to __real_lfs_...`.
+- Aktualizacja pakietu płytek kasuje łatki i `platform.local.txt` – po niej trzeba je skopiować ponownie.
+- `skrypt_py.h` i `strona_gz.h` muszą leżeć obok `.ino` i mieć tę samą wersję (sprawdza to kompilator). Po zmianie strony albo skryptu uruchom `narzedzia/zrob_strone_h.py` / `narzedzia/zrob_skrypt_h.py`.
 - Program musi mieć mniej niż **974 848 B** (ostatnie 64 KB obszaru programu to system plików na ustawienia i zdarzenia). Nie wgrywaj z opcją *Erase Flash: All*.
 
-## Sprzęt
+## Bezpieczeństwo – w skrócie
 
-![Schemat podłączeń Pico 2 W](docs/schemat_pico2w.svg)
+- Hasło strony nie idzie przez sieć – żądania strony i skryptu są podpisane (HMAC-SHA256) i chronione przed powtórzeniem; domyślne hasła trzeba zmienić przy pierwszym logowaniu.
+- Komendy LoRa tylko na prywatnym kanale z kluczem 256-bit; komendy ryzykowne z potwierdzeniem, krytyczne można przemianować.
+- Strona działa po HTTP – **nie przekierowuj portów 80 ani 4403 na routerze**, z zewnątrz łącz się przez VPN.
+- **Nigdy nie publikuj** plików konfiguracji węzła (YAML / `.cfg`), wyników `meshtastic --info`, pakietów `.mtpk` ani logów – zawierają klucze prywatne i klucze kanałów.
 
-- Zasilanie 5 V (5,2 V przy diodzie Schottky'ego), min. 2,4 A, do VSYS (pin 39) i GND (pin 38); VSYS z VBUS (pin 40) przez diodę, mostek albo wyłącznik TPS2552D/TPS2553.
-- Wyjście resetu węzła: **GP22 (pin 29)** – steruje modułem z tranzystorem/MOSFET albo wyłącznikiem **TPS2552D** / **TPS2553DBVR** (schematy w `docs/`).
-- Opcjonalnie pobudka z POWMAN pinem **GP14** z wolnego GPIO węzła (Remote Hardware).
-- Wyjście termostatu: **GP15 (pin 20)** przez MOSFET albo moduł przekaźnika.
-- Modbus: UART TTL 3,3 V – **GP0 (pin 1) TX, GP1 (pin 2) RX, GP2 (pin 4) DE/RE** – do konwertera TTL↔RS485 (moduł na 3,3 V) – sprawdzone ze skryptem testowym.
-- Ethernet: W5500-mini (GP8–GP13) albo HAT W5100S (GP16–GP21) – sprawdzony z W5500.
-- Opcjonalny zewnętrzny flash SPI (np. Winbond W25Q64): DO → GP4, CS → GP5, CLK → GP6, DI → GP7, 3V3 z pinu 36, GND pin 8.
-
-**Moduły (dokumentacja producentów):**
-- WIZnet Ethernet HAT (W5100S): https://docs.wiznet.io/Product/Open-Source-Hardware/wiznet_ethernet_hat
-- WIZnet W5500 (moduły W5500-mini): https://docs.wiznet.io/Product/iEthernet/W5500/overview
-- W25Q64 – pamięć flash SPI 64 Mbit (Winbond); dowolny moduł z wyprowadzeniami CS, DO, DI, CLK, 3V3, GND. Użyty w projekcie moduł: https://elektroweb.pl/pl/pamieci/899-pamiec-flash-w25q64-64mbit-spi.html
-
-
-## Jak zabezpieczony jest program
-
-### Podpisy, szyfrowanie i nagłówki
-- **Podpisane żądania.** Strona i skrypt podpisują żądania kluczem z hasła i soli (HMAC-SHA256), razem z nagłówkami (`X-Offset`, `X-Chunk-CRC`, `X-Chunk-SHA`, `X-Total-Size`, `X-Total-CRC`, `X-Target`, `X-Time`) i rosnącym licznikiem. Powtórzone (podsłuchane) żądanie jest odrzucane. Odrzucenie z powodu licznika strona ponawia raz sama, bez pytania o hasło.
-- **Sól hasła jest jawna** (nagłówek strony, LoRa `SOL`, `--pokaz-ustawienia`) i zmienia się przy każdej zmianie hasła. Przeglądarka i skrypt zapamiętują sól dla danego Pico i ostrzegają, gdy się zmieni (podmienione Pico albo zmiana hasła).
-- **Identyfikator Pico** (12 znaków hex) jest liczony z numeru seryjnego układu, więc nie da się go zmienić ustawieniami. Skrypt przypisuje sól do identyfikatora, a nie do adresu IP.
-- **Konfiguracja węzła na serwerze jest zaszyfrowana.** Klucz powstaje z hasła strony i piasku, a znacznik HMAC wykrywa każdą zmianę. Pico odszyfrowuje konfigurację tylko na czas wysyłania do węzła i potem ją usuwa. Bez hasła i piasku pliku z serwera nie da się odczytać. Pakiety `.mtpk` robione lokalnie nie są szyfrowane – nie publikuj ich.
-- **SHA-256 pakietów w podpisanym `mtnod.txt`.** Pico liczy SHA-256 w trakcie pobierania i odrzuca pakiet, który się nie zgadza. `mtnod.txt` większy niż 4 KB jest odrzucany.
-- **Nagłówki strony:** `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
-- **`STRONA:WYL`** wyłącza stronę w przeglądarce (odpowiedź 403), a skrypt działa dalej. Mniej rzeczy do zaatakowania, gdy strona nie jest potrzebna.
-- **Odpowiedzi LoRa z ustawianym hop limit** (domyślnie 3) – trafiają tylko na prywatny kanał komend.
-- **Ethernet:** te same zabezpieczenia co Wi-Fi STA (`IP_DOZWOLONE`).
-
-### Dostęp do strony i skryptu
-- **Wymuszona zmiana haseł.** Dopóki hasło strony (token) albo hasło sieci AP jest domyślne lub krótsze niż 12 znaków, Pico pozwala tylko na zmianę haseł. Flashowanie, pobieranie i zmiany ustawień są zablokowane.
-- **Sesje przeglądarki.** Ciasteczko `HttpOnly` i `SameSite=Strict` z losowym 128-bitowym identyfikatorem ze sprzętowego generatora Pico. Pico sprawdza przy każdym żądaniu zarówno identyfikator, jak i adres IP, z którego się zalogowano, więc przechwycone ciasteczko nie działa z innego adresu. Sesja wygasa po 30 min bezczynności, jest też przycisk Wyloguj. Zmiana hasła unieważnia wszystkie sesje.
-- **Skrypt loguje się jak przeglądarka.** Hasło podajesz raz i nie jest ono nigdzie zapisywane. Skrypt pamięta tylko sesję, osobno dla każdego adresu Pico, w pliku dostępnym tylko dla właściciela. Sesja wygasa po 30 min bez użycia. Skrypt pobrany ze strony nie zawiera ani hasła, ani adresu Pico.
-- **Porównanie hasła w stałym czasie**, więc czas odpowiedzi nie zdradza, ile znaków się zgadza.
-- **Blokada zgadywania hasła.** Po 5 błędnych próbach z jednego adresu następuje blokada na 60 s. Każda kolejna blokada trwa dwa razy dłużej, maksymalnie 15 min. Blokada trafia do zdarzeń i jest zgłaszana przez LoRa. Trwające blokady nie są wypierane przez nowe adresy. Jeśli tablica blokad (32 adresy) zapełni się, każdy kolejny nieznany adres jest traktowany jak zablokowany.
-- **Lista dozwolonych adresów (`IP_DOZWOLONE`)** w sieci domowej (Wi-Fi STA i Ethernet), np. `192.168.1.*`. Adres spoza listy dostaje odmowę bez wyświetlenia strony, a odmowa trafia do zdarzeń.
-- **Sieć AP Pico** jest szyfrowana WPA2 i służy jako dostęp awaryjny przy urządzeniu. Filtr IP jej nie dotyczy.
-
-### Integralność firmware i plików
-- **Sumy kontrolne CRC32** dla każdego fragmentu i całego pakietu przy wysyłaniu. Przed wgraniem Pico jeszcze raz sprawdza pakiet zapisany w swojej pamięci. Uszkodzony pakiet zostaje odrzucony, a węzeł pozostaje nietknięty.
-- **Ochrona przed cofnięciem wersji (anti-rollback).** Węzeł i Pico przyjmują tylko tę samą albo nowszą wersję. Starszą da się wgrać wyłącznie po świadomym włączeniu przełącznika downgrade (strona lub `DOWNGRADE:TAK` przez LoRa).
-  - Przełącznik działa jednorazowo, przez 24 h, i zostaje zużyty przed rozpoczęciem wgrywania.
-  - Wymaga czasu z NTP. Bez NTP, np. po restarcie lub zaniku zasilania, przełącznik jest traktowany jako wyłączony, czyli zabezpieczenie domyka się, a nie otwiera.
-  - Gdy węzeł nie poda swojej wersji (np. zawieszony), Pico porównuje z ostatnią znaną wersją zapisaną w ustawieniach.
-- **Odbiór pakietu jest przypisany do adresu**, który go rozpoczął. Każdy fragment ma własną sumę CRC i jest sprawdzany z hasłem lub sesją. Przerwany odbiór wygasa po 60 s bez nowego fragmentu, a niepełny plik zostaje usunięty.
-- **Pobieranie z internetu** (`mtnod.txt`):
-  - plik jest podpisany HMAC-SHA256 kluczem złożonym z hasła strony i jednorazowego „piasku”;
-  - piasek to 6 znaków podawanych w komendzie LoRa, nie leży na serwerze;
-  - znacznik czasu `czas=` blokuje ponowne podsunięcie starszego, wcześniej ważnego pliku;
-  - plik bez podpisu albo ze złym podpisem jest odrzucany;
-  - zestaw z tym samym lub starszym znacznikiem czasu niż ostatnio przyjęty jest odrzucany.
-- **Firmware węzła wgrywane tylko przez USB** z pakietu sprawdzonego na Pico. LoRa nigdy nie przesyła firmware, może jedynie zlecić pobranie podpisanego pakietu.
-- **Aktualizacja Pico:** przed wgraniem sprawdzana jest wersja zapisana w pliku `.bin` i suma kontrolna.
-- **Konfiguracja węzła w pakiecie na Pico** jest szyfrowana kluczem Pico już w trakcie odbioru (zewnętrzny flash łatwo odczytać po wylutowaniu).
-
-### Komendy LoRa
-- Komendy są przyjmowane **tylko na kanale prywatnym z kluczem 256-bit** (Pico sprawdza to w konfiguracji węzła). Na innym kanale komendy są ignorowane, a raporty LoRa wyłączone.
-- **`FILTR_NODE`** pozwala ograniczyć nadawców komend do listy węzłów: co najmniej 2, a nadawca jest dopisywany automatycznie.
-- **Ochrona przed podrobionymi liniami logu.** Tekst wiadomości LoRa może zawierać znaki nowej linii, a w nich linie udające log węzła. Komenda jest przyjęta tylko wtedy, gdy spełnia wszystkie warunki:
-  - zgadzają się identyfikator i nadawca pakietu;
-  - pakiet przyszedł na kanale komend;
-  - linie nie przyszły w tej samej chwili co treść innej wiadomości;
-  - kanał komend jest prywatny.
-- **Komendy ryzykowne wymagają potwierdzenia `:TAK`:** `USPIJ_POWMAN`, `RESTART_PICO`, `DOWNGRADE`, `USUN_PAKIET`.
-- **Komendy krytyczne z własną nazwą:** 8 komend (aktualizacja z internetu, pobieranie, downgrade, wgranie pakietu pewnego, usunięcie pakietu, inna płytka, port węzła, restart Pico) można przemianować; domyślna nazwa przestaje wtedy działać, a `HELP` pokazuje `?`.
-- **Kilka Pico na kanale:** opcja wymagania adresu `@adres` dla komend zmieniających – komenda bez adresu nie zadziała przypadkiem na wszystkich Pico.
-- Hasła ustawiane przez LoRa nie są zapisywane w logach. **Hasła strony nie da się zmienić przez LoRa.**
-
-### Port węzła TCP 4403 (aplikacja Meshtastic / CLI / VCOM)
-- Domyślnie wyłączony. Włączany na określony czas, **maksymalnie 7 dni**, po czym sam się zamyka i zrywa połączenie. Po restarcie Pico jest zawsze wyłączony.
-- Połączenia przyjmowane **tylko z adresów prywatnych** (192.168.x.x, 10.x.x.x, 172.16–31.x.x) i z listy `IP_DOZWOLONE`, jedno naraz. Każde połączenie, rozłączenie i odmowa trafia do zdarzeń.
-- W trakcie sesji wgrywanie firmware jest zablokowane.
-- Wyłączony port jest zamknięty (Pico na nim nie nasłuchuje).
-- **Eksperymentalne i niestabilne:** po zapisie zmiany restartującej węzeł Pico rozłącza aplikację, a ta łączy się ponownie po starcie węzła; w rzadkich przypadkach Pico odbudowuje USB albo restartuje się samo (do około minuty); nie zapisuj kilku zmian wymagających restartu jedna po drugiej.
-
-### Ślad zdarzeń (forensyka)
-- Każda operacja trafia do dziennika zdarzeń z datą z NTP, w formacie `[AUDYT] adres_IP kto OPERACJA`, gdzie „kto” to `strona`, `skrypt` albo `LoRa !id_węzła`. Na przykład:
-  ```
-  [AUDYT] 192.168.1.50 strona LOGIN OK
-  [AUDYT] 192.168.1.50 skrypt FLASH START
-  [AUDYT] 192.168.1.50 skrypt OK - operacja na wezle - ...
-  [AUDYT] 192.168.1.70 strona LOGIN BLAD - zle haslo (1/5)
-  [AUDYT] LoRa !3a4b5c6d KOMENDA PORT_WEZLA
-  ```
-- Rejestrowane są:
-  - logowania (udane i nieudane) oraz wylogowania;
-  - zmiany ustawień, z nazwami zmienionych pól (bez wartości haseł);
-  - wysyłanie pakietu, flashowanie i wysyłanie konfiguracji, wraz z wynikiem;
-  - resety i restarty, pobrania logów i skryptu, downgrade;
-  - komendy LoRa z identyfikatorem nadawcy;
-  - odmowy dostępu i blokady.
-- Dziennik można pobrać ze strony lub skryptem.
-
-### Ograniczenia – o czym trzeba pamiętać
-- **Strona działa po HTTP, bez szyfrowania.** W sieci lokalnej ruch, w tym hasło przy logowaniu, da się podsłuchać. **Nie przekierowuj portów 80 ani 4403 na routerze.** Z zewnątrz łącz się wyłącznie przez VPN.
-- **Pobieranie z internetu po HTTPS nie weryfikuje certyfikatu serwera**, bo Pico nie ma magazynu certyfikatów. O integralności plików decyduje podpis HMAC. Podsłuchujący może jednak zablokować pobieranie albo zobaczyć, co jest pobierane.
-- **Port 4403 nie ma hasła**, bo nie obsługuje go aplikacja Meshtastic. Ochrona to czas włączenia, adres prywatny i lista IP.
-- **Dostęp fizyczny.** Kto ma Pico w ręku (przycisk BOOTSEL), może wgrać dowolny program. Bezpieczny rozruch (secure boot) RP2350 nie jest włączony.
-- Siła podpisu pobieranych plików zależy od hasła strony, dlatego używaj długiego, unikalnego hasła i nigdzie go nie wklejaj.
-- **Nie publikuj plików konfiguracji węzła** (YAML / `.cfg`), bo zawierają klucze prywatne i klucze kanałów. Do repozytorium nie trafiają też firmware, pakiety `.mtpk` ani logi.
-
-### Odrzucone
-- Klucz sprzętowy YubiKey i inne metody MFA (TOTP, OTP, OAuth): wymagają domeny albo internetu i zegara, a Pico często pracuje bez internetu.
-
-## English
-
-**Current version: 0.84** · Project idea: Rafał Cichosz (rpc) · Code: Claude Opus 5.5 · License: MIT
-
-A Raspberry Pi Pico 2 W acts as a USB host for an ESP32-S3 Meshtastic node (USB 303A:1001, e.g. Heltec V3/V4, XIAO ESP32-S3) mounted in a hard-to-reach place such as a mast or a chimney. It works with stock Meshtastic firmware.
-
-Main features:
-
-- Remote flashing over Wi-Fi or Ethernet with the `wyslij_firmware.py` script: full install (factory + OTA + LittleFS), app-only update, OTA only, configuration only (from a YAML or `.cfg` backup). Every package is stored and verified on the Pico first; an interrupted flash is resumed after a power loss.
-- Firmware packages kept on the Pico (two on an optional external SPI flash such as a W25Q64): re-flash without uploading, mark a known-good package as *sure* (emergency firmware), flash it by a LoRa command.
-- Node log collection: compressed history on flash, node boot logs, Pico event log; download from the web page or the script, or by e-mail (SMTP/TLS, also incremental).
-- LoRa text commands only on a private channel with a 256-bit key; addressing with `@address` when several Picos share a channel; critical commands can be renamed.
-- Signed updates from your own web server (`mtnod.txt` signed with HMAC-SHA256, SHA-256 per package, encrypted node configuration).
-- Node watchdog (API check, USB host restart, RTS reset, reset pulse on GP22), POWMAN deep sleep, thermostat output, Modbus RTU (tested with a sensor simulator script), MQTT client proxy, experimental TCP port 4403 for the Meshtastic app (viewing works, saving settings from the app is unstable).
-- Web page with login (the password never travels over the network, requests are signed), Wi-Fi AP/STA, Ethernet W5500 / W5100S.
-
-The web interface, LoRa commands and the manual are in Polish for now; an English translation is planned. Precompiled `pico2w_flasher_<version>.uf2` / `.bin` files are in [Releases](https://github.com/rpce/pico2w-meshtastic-flasher/releases). Build: Arduino IDE with the earlephilhower RP2040/RP2350 core **6.3.2**, USB Stack *Adafruit TinyUSB Host (native)*, Flash Size *4MB (Sketch: 1MB, FS: 3MB)*, patched TinyUSB files (see the manual). Wiring: see the schematic above. Never publish your node YAML/.cfg files (private keys, channel keys); do not forward ports 80/4403 – use a VPN.
+Szczegóły: [SECURITY.md](SECURITY.md).
 
 ---
 
-Licencja: MIT. Schematy w `docs/` to rysunki własne projektu (MIT).
+## English
+
+**Current version: 1.00** · Project idea: Rafał Cichosz (rpc) · Code: Claude Opus 5.5 · License: MIT
+
+### What is it for?
+
+A Meshtastic node works best up high – on a mast, a roof or a chimney. The trouble starts when an update breaks it or it needs a full (factory) reinstall: Meshtastic cannot do that remotely, so you need a ladder.
+
+**Pico2W flasher** is a small caretaker controller that sits next to the node, connected by a single USB cable. The Raspberry Pi Pico 2 W:
+
+- keeps the node firmware and configuration locally, so it always has something to repair the node with;
+- flashes the node over USB, exactly like a cable from a PC, only remotely;
+- collects node logs and its own events, and e-mails them when something goes wrong;
+- watches the node and tries to bring it back on its own.
+
+A broken node is repaired **over the network** (Ethernet, Wi-Fi or the Pico's own access point) with one *Flash* click on a package marked as *sure* (known good). LoRa commands are an emergency extra: a broken node relays nothing, but **another** node in range can still command the Pico. Works with **stock Meshtastic firmware**.
+
+### Main features
+
+- Remote node flashing with the `wyslij_firmware.py` script or from the web page: full install (factory + OTA + LittleFS), app-only update, OTA only, configuration only (YAML or `.cfg` backup).
+- Firmware packages stored on the Pico; a known-good package can be marked as *sure* and flashed again any time, also by a LoRa command.
+- Safe flashing: every package is stored and verified on the Pico first (CRC, MD5), board check, anti-rollback, a stage log that resumes flashing after a power loss.
+- Logs: node logs, node boot logs, Pico events with the reason of every restart; live view, download, e-mail (SMTP/TLS).
+- Node watchdog and Pico self-protection: USB rescue without a restart, core stall guard that records where the code hung, hardware watchdog.
+- Network: Ethernet (W5500 or WIZnet HAT W5100S), Wi-Fi STA with fallback AP, own AP; link speed AUTO / 100 / 10 Mb/s.
+- Signed updates from your own server; LoRa commands only on a private channel with a 256-bit key; OTA update of the Pico itself.
+- Extras: MQTT client proxy, Wi-Fi nodes in the Pico AP (experimental), POWMAN deep sleep, thermostat output, **Modbus → Meshtastic gateway** (e.g. an SDM120M energy meter or weather sensors as telemetry), external SPI flash.
+
+### Hardware tiers
+
+1. **Start:** Pico 2 W + USB cable + 5 V supply, Wi-Fi only – no soldering (with a USB-C OTG adapter one supply powers both the Pico and the node).
+2. **Ethernet “light”:** Pico 2 W + WIZnet Ethernet HAT (W5100S); solder the headers but **leave pin 40 (VBUS) unconnected**.
+3. **W5500 adapter board** (photos above): v2.0 simple, v3.1 with a TPS2553 switch that lets the watchdog power-cycle the node. TPS2553 → reset pulse *0 V (low)*; TPS2552D → *3.3 V (high)*.
+
+The Ethernet MAC address is derived from the Pico serial number (W5500/W5100S have no MAC of their own), so swapping modules keeps the MAC and the DHCP address.
+
+### Known issues in 1.00
+
+- WIZnet HAT W5100S: rare watchdog restart (network core stuck in the INT pin interrupt of the core's lwIP layer); the Pico recovers by itself in ~10 s, flashing is protected by the stage log. Not seen on the W5500.
+- W5100S with a forced link speed needs a crossover cable when the switch port is forced too (no auto-MDIX); the Pico falls back to AUTO after 15 s without a link.
+- W5100S HAT draws ~50 mA more once warm – a hardware property, not the program.
+- Experimental: TCP port 4403 (Meshtastic app over the network), Wi-Fi nodes in the Pico AP (ports 4404+, multicast).
+
+### Build
+
+Arduino IDE with the earlephilhower RP2040/RP2350 core **6.3.2** only, USB Stack *Adafruit TinyUSB Host (native)*, Flash Size *4MB (Sketch: 1MB, FS: 3MB)*, the core patches from `patches/` and `platform.local.txt` (LittleFS dual-core lock – the build fails on purpose without it). Precompiled `pico2w_flasher_1.00.uf2` / `.bin` / `.elf` are in [Releases](https://github.com/rpce/pico2w-meshtastic-flasher/releases).
+
+The web interface, LoRa commands and the PDF manual are in Polish for now; an English translation is planned. Never publish your node YAML/.cfg files, `meshtastic --info` output, `.mtpk` packages or logs (private keys, channel keys); do not forward ports 80/4403 – use a VPN.
+
+---
+
+Licencja: MIT. Schematy i zdjęcia w `docs/` są własne projektu (MIT). Kod osób trzecich: [NOTICE.md](NOTICE.md).

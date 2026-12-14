@@ -1,9 +1,70 @@
 # Dziennik zmian – Pico2W flasher
 
-Program Pico i skrypt `wyslij_firmware.py` mają zawsze ten sam numer wersji.
+Program Pico i skrypt `wyslij_firmware.py` mają zawsze ten sam numer wersji. Od 0.97.b kolejne kompilacje poprawek dostają literę (0.97.b … 0.97.w) – litera tylko informuje, którą kompilację masz; zgodność skryptu i pakietów sprawdzana jest po samym numerze.
 
 Pomysłodawca projektu: Rafał Cichosz (rpc) · Kodowanie: Claude Opus 5.5
 
+## [1.00] – 2026-12-13
+Pierwsze stabilne wydanie. **Kod identyczny z 0.97.w** – zmieniony tylko numer wersji (program, strona, skrypt).
+
+Przetestowane na sprzęcie: Heltec V4 z W5500 (ponad 3 doby bez restartu, aktualizacje z internetu, downgrade, sam program, pełne wgrywanie), XIAO ESP32-S3 z HAT W5100S, dwie płytki-przejściówki z W5500 (v2.0 i v3.1 z TPS2553) przy SPI 10/20/30 MHz, zanik zasilania w każdym etapie wgrywania, aktualizacja Pico przez OTA.
+
+### Znane problemy
+- HAT W5100S: rzadki restart z watchdoga w przerwaniu INT modułu (warstwa lwIP rdzenia) – Pico wraca samo po ok. 10 s.
+- HAT W5100S: wymuszona prędkość łącza wymaga kabla skrosowanego, gdy port przełącznika też jest wymuszony (brak auto-MDIX); bez łącza po 15 s powrót do AUTO.
+- HAT W5100S: po nagrzaniu pobór prądu rośnie o ok. 50 mA (właściwość układu i płytki HAT).
+- Opis opcji impulsu resetu w menu wymienia TPS2553 przy „stanie niskim”; dla TPS2552D wybierz „impuls 3,3 V (stan wysoki)”.
+- Eksperymentalne: port 4403, porty 4404+ i multicast dla węzłów w AP Pico.
+
+## [0.97] – 2026-12-06 … 2026-12-10 (kompilacje 0.97.b – 0.97.w)
+### Dodane
+- **Prędkość łącza Ethernet** AUTO / 100 / 10 Mb/s ustawiana w rejestrach PHY; wymuszona prędkość bez łącza → powrót do AUTO na stałe i wiadomość LoRa. Na W5500 10 Mb/s zmniejsza pobór o ok. połowę.
+- **Uśpienie modułu Ethernet** (PHY wyłączony) w czasie snu POWMAN i w trybie sieci „brak” (pomiar XIAO: 111 → 53 mA w uśpieniu).
+- **Przerwanie INT Ethernetu** można wyłączyć (odpytywanie modułu) – na wypadek watchdogów w przerwaniu pinów.
+- **Strażnik Ethernetu:** gdy adres jest, a brama nie odpowiada na ping, reset modułu; adres bez działającej sieci = Ethernet niedostępny (tryb `eth` włącza zapasowe Wi-Fi).
+- **Pobieranie z internetu krokami**, każdy w osobnym obrocie pętli z przerwą – strona i watchdog działają w trakcie; strona dostaje „zajęte” z postępem.
+- **Litera poprawki** w numerze (0.97.b …) – w zdarzeniach, linii stanu i nazwach kopii kompilacji.
+- **Kompilacja w zdarzeniach przy każdym starcie** (data i godzina) – `adres.py` sprawdza, czy `.elf` pasuje.
+- **Strażnik obu rdzeni:** seria 32 próbek PC/LR co 10 ms, przerwanie, w którym stał rdzeń (np. IRQ 21 – piny GPIO), adresy powrotu ze stosu; wszystko przetrwa restart z watchdoga i trafia do zdarzeń.
+- **HardFault i panic():** miejsce błędu, rejestry r4–r11 i stos zapisane przed restartem; tekst komunikatu panic().
+- **Najmniejszy wolny blok sterty** (fragmentacja) w ZASOBACH, pomiar co 10 min w spoczynku, ostrzeżenie „pamięć poszatkowana”.
+- **Zapas stosu rdzenia 0** w ZASOBACH; rdzeń 0 ma 8 KB stosu (rdzeń 1 osobny stos 8 KB ze sterty).
+- Skrypt: odmowa starszego firmware niż w węźle jeszcze przed wysyłaniem; `--usun-pakiet` (1, 2, ostatni, pewny); przy `--tylko-wyslij` lista pakietów, które znikną; zawsze pełne nazwy opcji (bez skrótów); ponowienie po zerwanym połączeniu w trakcie przygotowania.
+- Adres komend LoRa bez względu na wielkość liter: ustawiony adres, nazwa Pico, krótki ID węzła albo pełny ID (z `!` lub bez); `DOWNGRADE:TAK/NIE` zawsze z adresem.
+- Przerwany odbiór pakietu (np. Ctrl+C) zwalniany po 3 min ciszy; skrypt podaje, kiedy.
+
+### Zmienione
+- **Wspólna blokada wszystkich systemów plików** (LittleFS wewnętrzny, mały i zewnętrzny) dla dwóch rdzeni – wymaga wpisu w `platform.local.txt` (linker `--wrap`).
+- Zmiany ustawień zlecone przez rdzeń 1 (wgrywanie) przekazywane rdzeniowi 0; napisy dzielone przez rdzenie przez bufor lokalny i bariery pamięci.
+- Moduł Ethernet trzymany w resecie, a piny w znanym stanie, od wczytania ustawień do startu Ethernetu; pin INT podciągnięty.
+- Mail: dzierżawa DHCP sprawdzana przed wysyłką, odłożony mail ponawiany po 60 s; zerwane połączenie kończy zapis od razu (zamiast czekać do 10 min); TLS może czekać dłużej niż 8 s (watchdog wydłużony na czas połączenia).
+- Watchdog RP2350 najwyżej ok. 16,7 s – czasy oczekiwania krótsze od niego.
+- W trakcie operacji na firmware przyciski akcji na stronie są wyszarzone.
+- Skrypt pobierany ze strony zawsze pod nazwą `wyslij_firmware.py` (logi z nazwą Pico i datą).
+- Tekst ZASOBY krótszy (mieści się w 200 znakach LoRa).
+
+### Poprawione
+- **Zanik zasilania w trakcie wgrywania** (0.97.w): Pico (przetwornica do 1,8 V) żyje dłużej niż węzeł i widziało błąd USB – dziennik etapów był usuwany i po powrocie zasilania wgrywanie nie ruszało. Teraz po rozpoczęciu kasowania/zapisu flasha węzła dziennik zostaje i wgrywanie jest dokańczane (do 3 prób).
+- Wyciek blokad (spinlocków) TinyUSB przy każdym restarcie hosta USB (0.97.i).
+- Uśpienie PHY W5500: tryb 110 = Power Down (wcześniej 111 zostawiał PHY włączony).
+- Odświeżenie strony w trakcie odpowiedzi: każdy zapis czekał do 5 s – teraz krótki limit.
+- Po restarcie Pico (węzeł bez restartu) numer węzła odczytywany z API – adres `@xxxx` znany od razu.
+- Odpowiedź LoRa przed rozpoczęciem wgrywania (wcześniej czekała do końca).
+- Komunikat „kanały jeszcze nieodczytane” zamiast błędu tuż po starcie; stan nieznany nie jest alarmem.
+
+## [0.85] – [0.96] – 2026-12-02 … 2026-12-05
+### Dodane
+- **Strona WWW skompresowana gzip** (`strona_gz.h`, 0.88) – ok. 47 KB mniej flasha; generowana narzędziem `zrob_strone_h.py`.
+- **Suma SHA-256 wbudowanego skryptu** w linii stanu (0.89); skrypt wykrywa, że różni się od wbudowanego.
+- **Strażnik rdzenia 0** (0.86): próbkowanie PC/LR na przerwaniu zegarowym, ślad w rejestrach przetrwających restart; strażnik rdzenia 1 (0.93); seria próbek i HardFault w RAM (0.91–0.92).
+- Przed aktualizacją Pico i przed odbiorem pakietu na flash wewnętrzny: niewysłane logi węzła najpierw mailem (0.86, 0.90).
+- „Aktualizuj program” – pakiet bez konfiguracji, ustawienia węzła zostają; dziennik etapów zapamiętuje tryb (sam program / bez konfiguracji) i wznawia w tym samym trybie (0.87).
+- W trakcie wysyłki maila strona i skrypt dostają od razu odpowiedź 503 „zajęte” (skrypt czeka i ponawia) (0.87).
+- Dzierżawa DHCP Ethernetu w linii stanu; nowy numer węzła po wgraniu klucza wykrywany z logu (0.94).
+
+### Zmienione
+- Ścieżki w skrypcie i `.elf` bez nazwy użytkownika (`%USERPROFILE%`, `~`, `-ffile-prefix-map`) (0.95).
+- Odpowiedzi „zajęte” nie trafiają do podglądu zdarzeń (0.95).
 ## [0.84] – 2026-12-01
 ### Zmienione
 - Spis wolnego miejsca na logi w RAM: jeden przegląd systemu plików (kalibracja przy starcie, po zmianie pakietów i co godzinę, tylko w spokojnej chwili), potem doliczanie i odejmowanie przy zapisie i usuwaniu kawałków logu. Wymuszony przegląd, gdy spis mówi „brak miejsca” – najwyżej raz na minutę. Nic nie jest zapisywane na flash; po restarcie i pobudce z POWMAN spis odtwarza się jednym przeglądem.
