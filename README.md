@@ -80,11 +80,11 @@ Płytka v2.0 (prosta) i v3.1 (z TPS2553):
 
 | v2.0 – Pico na płytce | v2.0 – spód z modułem W5500 |
 | --- | --- |
-| ![Płytka v2.0 z Pico 2 W](docs/zdjecia/plytka_v2.0_gora.jpg) | ![Płytka v2.0 od spodu z modułem W5500](docs/zdjecia/plytka_v2.0_spod_w5500.jpg) |
+| ![Płytka v2.0 z Pico 2 W](docs/Zdjecia/plytka_v2.0_gora.jpg) | ![Płytka v2.0 od spodu z modułem W5500](docs/zdjecia/plytka_v2.0_spod_w5500.jpg) |
 
 | v3.1 TPS2553 – Pico na płytce | v3.1 – spód z modułem W5500 | v3.1 – gniazda i moduł W5500 |
 | --- | --- | --- |
-| ![Płytka v3.1 z TPS2553](docs/zdjecia/plytka_v3.1_tps2553_gora.jpg) | ![Płytka v3.1 od spodu z modułem W5500](docs/zdjecia/plytka_v3.1_tps2553_spod_w5500.jpg) | ![Płytka v3.1: gniazda i moduł W5500](docs/zdjecia/plytka_v3.1_gniazda_i_modul_w5500.jpg) |
+| ![Płytka v3.1 z TPS2553](docs/Zdjecia/plytka_v3.1_tps2553_gora.jpg) | ![Płytka v3.1 od spodu z modułem W5500](docs/Zdjecia/plytka_v3.1_tps2553_spod_w5500.jpg) | ![Płytka v3.1: gniazda i moduł W5500](docs/Zdjecia/plytka_v3.1_gniazda_i_modul_w5500.jpg) |
 
 Na płytkach nie ma wariantu z zewnętrznym flashem ani z Modbusem – te moduły podłączasz przewodami (schemat niżej).
 
