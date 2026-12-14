@@ -2,7 +2,7 @@
 
 **Aktualna wersja: 1.00** · Pomysłodawca projektu: Rafał Cichosz (rpc) · Kodowanie: Claude Opus 5.5 · Licencja: MIT
 
-![Zestaw: zasilanie PoE, Pico 2 W na płytce z W5500 i węzeł Heltec V4](docs/zdjecia/zestaw_poe_pico_heltec_v4.jpg)
+![Zestaw: zasilanie PoE, Pico 2 W na płytce z W5500 i węzeł Heltec V4](docs/Zdjecia/zestaw_poe_pico_heltec_v4.jpg)
 
 ## Po co to jest?
 
