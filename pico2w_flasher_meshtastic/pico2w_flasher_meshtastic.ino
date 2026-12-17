@@ -1,5 +1,5 @@
 // =========================================================================
-// WERSJA PLIKU: 1.00  (rdzen arduino-pico 6.3.2 + platform.local.txt z blokada LittleFS)
+// WERSJA PLIKU: 1.00.i  (rdzen arduino-pico 6.3.2 + platform.local.txt z blokada LittleFS)
 // Pomyslodawca projektu: Rafal Cichosz (rpc)
 // Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 // Pico 2 W jako host USB dla wezlow Meshtastic ESP32-S3 (np. Heltec V4, XIAO ESP32-S3)
@@ -59,6 +59,7 @@ static const char* const MALY_PLIKI[] = { "/settings.txt", "/settings.tmp", "/zd
 #include <hardware/adc.h>
 #include <pico/cyw43_arch.h>
 #include <hardware/sync.h>
+#include <hardware/spi.h>
 #include <pico/async_context_threadsafe_background.h>   // od 0.97.n: diagnostyka - ktory rdzen trzyma blokade lwIP
 extern "C" async_context_t* __getEthernetContext();
 volatile async_context_threadsafe_background_t* lwipCtx = nullptr;
@@ -113,7 +114,7 @@ struct Settings { String picoId, apSsid, apPass, tokSol, tokHash, staSsid, staPa
                   float vKor, vProg;
                   String ipAllow; String netTest; String pkgKlucz;
                   uint32_t dgDo, mtCzas, mtCzasP;
-                  String netMode; int ethMod, ethSpi; bool ethInt; int ethPred; bool logApiAuto; bool strona; int hop; bool zasLora; bool logFlash; bool zewFlash; int xfSpi; String logFiltr; String mailSerwer, mailLogin, mailHaslo, mailDo; bool mailOn; bool plytka; int mailOkres; bool mailAlarm;
+                  String netMode; int ethMod, ethSpi; bool ethInt; int ethPred; int ethMacTryb; String ethMac; bool logApiAuto; bool strona; int hop; bool zasLora; bool logFlash; bool zewFlash; int xfSpi; String logFiltr; String mailSerwer, mailLogin, mailHaslo, mailDo; bool mailOn; bool plytka; int mailOkres; bool mailAlarm;
                   int termZr, termBrakMin; float termZal, termWyl, termPop; bool termBrakZal, termNisko;   // termostat GP15
                   bool mbOn; int mbBaud, mbOdpyt, mbWysyl, termMb; String mb[8];                          // Modbus RTU (RS485)                  // tryb sieci: "wifi" (domyslnie) albo "brak" (Wi-Fi wylaczone; awaryjnie LoRa)
                   String staIp, staMask, staGw, staDns;
@@ -182,8 +183,43 @@ static const EthPiny ETH_MOD[2] = { { "W5500-mini (SPI1: GP8-13)", 10, 11, 12, 1
 static bool ethPinZajety(int p, int mod) { return p >= ETH_MOD[mod].od && p <= ETH_MOD[mod].doo; }
 static Wiznet5500lwIP* e55 = nullptr;
 static Wiznet5100lwIP* e51 = nullptr;
+// Od 1.00.h: MAC Ethernetu nadaje Pico (uklady W5500/W5100S nie maja fabrycznego). Bez tego biblioteka rdzenia wyliczala go
+// sama i przy ponownym uruchomieniu modulu z wlaczonym Wi-Fi wychodzil inny (test 16.12: 96:70:A8:92:.. i 96:70:A8:99:..)
+// -> router dawal nowy adres. Tryb 0 = staly z identyfikatora Pico (domyslnie), 1 = losowy przy kazdym starcie Pico,
+// 2 = wlasny z ustawien. Zawsze unicast i administrowany lokalnie (pierwszy bajt x2/x6/xA/xE) - nie koliduje z fabrycznymi.
+static uint8_t ethMacB[6]; static bool ethMacOk = false;
+static bool macZTekstu(const String& t, uint8_t* m) {   // "AA:BB:CC:DD:EE:FF", "AA-BB-..", "AABBCCDDEEFF"
+  int n = 0; uint8_t b = 0; int pol = 0;
+  for (size_t i = 0; i < t.length(); i++) {
+    char c = t[i]; int v;
+    if (c >= '0' && c <= '9') v = c - '0'; else if (c >= 'a' && c <= 'f') v = c - 'a' + 10; else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
+    else if (c == ':' || c == '-' || c == ' ') continue; else return false;
+    b = (b << 4) | v;
+    if (++pol == 2) { if (n >= 6) return false; m[n++] = b; b = 0; pol = 0; }
+  }
+  if (n != 6 || pol) return false;
+  if (m[0] & 0x01) return false;                       // multicast - nie
+  bool zera = true; for (int i = 0; i < 6; i++) if (m[i]) zera = false;
+  return !zera;
+}
+static String macEthText(const uint8_t* m) { char b[20]; snprintf(b, sizeof(b), "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]); return b; }
+static void ethMacUstaw() {
+  if (cfg.ethMacTryb == 2 && macZTekstu(cfg.ethMac, ethMacB)) { ethMacOk = true; return; }
+  if (cfg.ethMacTryb == 1) {                           // losowy: raz na start Pico (ponowne uruchomienia modulu - ten sam)
+    for (int i = 0; i < 6; i += 2) { uint32_t x = rp2040.hwrand32(); ethMacB[i] = x; ethMacB[i + 1] = x >> 8; }
+  } else {                                             // staly: FNV-1a 64 z identyfikatora sprzetowego Pico (+ "ETH")
+    pico_unique_board_id_t u; pico_get_unique_board_id(&u);
+    uint64_t h = 1469598103934665603ULL;
+    const char* sol = "ETH-MAC";
+    for (const char* c = sol; *c; c++) { h ^= (uint8_t)*c; h *= 1099511628211ULL; }
+    for (size_t i = 0; i < sizeof(u.id); i++) { h ^= u.id[i]; h *= 1099511628211ULL; }
+    for (int i = 0; i < 6; i++) ethMacB[i] = h >> (8 * i);
+  }
+  ethMacB[0] = (ethMacB[0] & 0xFC) | 0x02;             // unicast + administrowany lokalnie
+  ethMacOk = true;
+}
 struct EthSel {                                       // jeden interfejs dla obu ukladow
-  bool begin() { return e55 ? e55->begin() : e51 ? e51->begin() : false; }
+  bool begin() { const uint8_t* m = ethMacOk ? ethMacB : nullptr; return e55 ? e55->begin(m) : e51 ? e51->begin(m) : false; }
   void config(IPAddress a, IPAddress b, IPAddress c, IPAddress d) { if (e55) e55->config(a, b, c, d); else if (e51) e51->config(a, b, c, d); }
   bool connected() { return e55 ? e55->connected() : e51 ? e51->connected() : false; }
   IPAddress localIP() { return e55 ? e55->localIP() : e51 ? e51->localIP() : IPAddress(); }
@@ -192,6 +228,7 @@ struct EthSel {                                       // jeden interfejs dla obu
   void spi(int hz) { if (e55) e55->setSPISpeed(hz); else if (e51) e51->setSPISpeed(hz); }
   IPAddress gatewayIP() { return e55 ? e55->gatewayIP() : e51 ? e51->gatewayIP() : IPAddress(); }   // od 0.97.s
   netif* nf() { return e55 ? e55->getNetIf() : e51 ? e51->getNetIf() : nullptr; }
+  void setDefault() { LWIPMutex m; if (e55) e55->setDefault(true); else if (e51) e51->setDefault(true); }   // od 1.00.i
 };
 static EthSel eth;
 #define ethP (e55 || e51)
@@ -509,8 +546,8 @@ static_assert(verEq(SKRYPT_PY_WERSJA, PICO_VER),
 const char PICO_VER_TAG[] = "PICOVER=" PICO_VER;
 const char PICO_BLD_TAG[] = "PICOBLD=" __DATE__ " " __TIME__;   // znacznik kompilacji: po aktualizacji Pico sprawdza, czy dziala nowy program    // znacznik w pliku .bin - skrypt odczytuje z niego wersje
 const char* PICO_VERSION = PICO_VER_TAG + 8;
-#define PICO_POPR ""                                 // od 0.97.b: litera poprawki - tylko informacja (porownania wersji, skrypt i pakiety: sam PICO_VER); 1.00 bez litery
-const char PICO_WYSW[] = PICO_VER;                    // wersja do wyswietlania: 1.00 (dla poprawki z litera: PICO_VER "." PICO_POPR, np. 1.00.a)
+#define PICO_POPR "i"                                // od 0.97.b: litera poprawki - tylko informacja (porownania wersji, skrypt i pakiety: sam PICO_VER)
+const char PICO_WYSW[] = PICO_VER "." PICO_POPR;      // wersja do wyswietlania: 1.00.a (bez litery: samo PICO_VER)
 static volatile uint32_t picoRebootAt = 0;         // zaplanowany restart Pico (przycisk / skrypt)
 static volatile bool picoRebootFw = false;          // od 0.97: restart do wgrania nowego programu Pico (tylko on wylacza tryb POWMAN)
 
@@ -633,22 +670,26 @@ void strazIrqNazwa(uint32_t k, char* o, size_t n);
 #define STRAZ_N 32                                    // probki co 10 ms: ostatnie 320 ms przed zawieszeniem
 #define STRAZ_MAGIC 0x5354525Au
 #define HF_MAGIC 0x48464C54u
+#define PUL_MAGIC 0x50554C31u                        // od 1.00.a: pulapka IRQ 21 ("PUL1")
 struct StrazRam { uint32_t magic, i0, i1, lr1; uint32_t r0[STRAZ_N], r1[STRAZ_N];
                   uint32_t hfMagic, hfPc, hfLr, hfXpsr, hfCfsr, hfHfsr, hfAdr, hfCore;
                   uint32_t gpioLo, gpioHi;
                   uint32_t stos0[24];
                   uint32_t hfR[8], hfStos[24];
-                  uint32_t lw1N, lw1i, lw1Pc[4], lw1Lr[4]; };  // od 0.97.n: rdzen 1 przylapany z blokada lwIP (siec) - nie powinien jej nigdy miec            // od 0.97.g: rejestry r4-r11 i stos przy HardFault (komunikat panic(), kto wywolal)                     // od 0.97.e: wierzch stosu rdzenia 0 z ostatniej probki - adresy powrotu (kto wywolal funkcje, w ktorej stal)                 // od 0.97: piny GPIO zglaszajace przerwanie, gdy rdzen 0 byl w IO_IRQ_BANK0
+                  uint32_t lw1N, lw1i, lw1Pc[4], lw1Lr[4];
+                  uint32_t pulMagic, pulT, pulPc, pulLr, pulPin, pulInte, pulInts, pulIntr, pulLwip, pulSpi, pulGpioLo; uint8_t pulW[12]; };   // od 1.00.a: pulapka IRQ 21  // od 0.97.n: rdzen 1 przylapany z blokada lwIP (siec) - nie powinien jej nigdy miec            // od 0.97.g: rejestry r4-r11 i stos przy HardFault (komunikat panic(), kto wywolal)                     // od 0.97.e: wierzch stosu rdzenia 0 z ostatniej probki - adresy powrotu (kto wywolal funkcje, w ktorej stal)                 // od 0.97: piny GPIO zglaszajace przerwanie, gdy rdzen 0 byl w IO_IRQ_BANK0
 // od 0.97.c: .noinit (za .bss, ok. 380 KB od poczatku RAM) - w .uninitialized_data (0x20000110) probki nie przetrwaly restartu
 // (prawdopodobnie nadpisuje je program startowy OTA, ktory przy kazdym starcie dziala pierwszy i uzywa poczatku RAM)
 static volatile StrazRam strazRam __attribute__((section(".noinit")));
 static StrazRam strazKopia; static bool strazKopiaOk = false;
+static volatile int8_t pulMod = -1, pulCs = -1, pulIrqPin = -1;   // od 1.00.a: modul i piny dla pulapki IRQ 21 (z ethStart - w przerwaniu bez cfg i String)
 static String hex8(uint32_t v);
 static volatile int strazAlarm1 = -1;                 // alarm straznika rdzenia 1 (od 0.93)
 static volatile bool strazGotowe = false, strazC1On = false;
 void strazPokaz(int c, const char* kiedy, bool zywe);
 void strazSnapshot();
 void hfPokaz();
+void pulPokaz();
 void strazStart1();
 uint32_t nlRozmiar();                                 // suma rozmiarow kawalkow logow wezla
 uint32_t miejsceNaPakiet(bool picoUpd);
@@ -2619,7 +2660,7 @@ const char PAGE[] PROGMEM = R"HTML(<!DOCTYPE html><html><head><meta charset="utf
 </p>
 <style>#setp td:not(:first-child),#setp td:not(:first-child) select,#setp td:not(:first-child) input,#setp td:not(:first-child) label,#setp span{font-size:13px}#setp td{padding:3px 6px;vertical-align:middle}#setp td:first-child{white-space:nowrap;width:1%}#setp input:not([type=radio]):not([type=number]):not([type=checkbox]),#setp select{min-width:220px}#setp input.ip:not([type=radio]):not([type=number]){min-width:0;width:125px}#setp td.ipw{white-space:nowrap}#setp select{max-width:560px}#setp td{overflow-wrap:anywhere}#setp details.sek{border-top:1px solid #444;margin:6px 0;padding-top:4px}#setp summary{cursor:pointer;font-weight:bold;padding:4px 0;color:#9cf}#setp .pod{color:#aaa;font-weight:bold;margin:6px 0 0 6px}#mbt td{padding:2px 3px;overflow-wrap:normal;white-space:nowrap}#setp td:first-child{width:250px}#mbt td:first-child{width:auto}</style>
 <div id="setp" style="display:none;background:#222;padding:10px;margin:8px 0;max-width:1100px">
- <span style="color:#aaa">(puste pole hasla = bez zmian; zmiana sieci, hasel AP/STA albo Ethernetu = restart Pico po zapisie)</span>
+ <button onclick="zapiszUst()" style="padding:4px 14px;margin-right:8px">Zapisz</button><span style="color:#aaa">(puste pole hasla = bez zmian; zmiana sieci, hasel AP/STA albo Ethernetu = restart Pico po zapisie)</span>
  <details class="sek"><summary>Dostep i hasla</summary>
  <table>
  <tr><td>Haslo do strony (token)</td><td><input id="sTok" type="password" maxlength="63"> <span style="color:#aaa">(logowanie do strony i skryptu; min. 12 znakow; haslo nie jest wysylane siecia)</span></td></tr>
@@ -2650,7 +2691,8 @@ const char PAGE[] PROGMEM = R"HTML(<!DOCTYPE html><html><head><meta charset="utf
  <tr><td>Modul Ethernet</td><td><select id="sEm"><option value="0">W5500-mini (SPI1: GP8-13)</option><option value="1">WIZnet Ethernet HAT W5100S (SPI0: GP16-21)</option></select></td></tr>
  <tr><td>Predkosc SPI Ethernetu</td><td><select id="sEs"><option value="4">4 MHz (dlugie przewody)</option><option value="10">10 MHz (domyslnie)</option><option value="20">20 MHz (krotkie sciezki, PCB)</option><option value="30">30 MHz (bardzo krotkie sciezki)</option></select> po zapisie restart Pico; gdy modul nie odpowiada - wroc nizej</td></tr>
  <tr><td>Przerwanie INT Ethernetu</td><td><select id="sEi"><option value="1">wlaczone (domyslnie)</option><option value="0">wylaczone - odpytywanie modulu</option></select> po zapisie restart Pico; wylacz, gdy watchdog pokazuje przerwanie pinow GPIO</td></tr>
- <tr><td>Predkosc lacza Ethernet</td><td><select id="sEp"><option value="0">AUTO (domyslnie) - pobor pradu zalezy od wynegocjowanej predkosci</option><option value="100">100 Mb/s half duplex - wiekszy pobor pradu</option><option value="101">100 Mb/s full duplex - wiekszy pobor pradu</option><option value="10">10 Mb/s half duplex - mniejszy pobor pradu</option><option value="11">10 Mb/s full duplex - mniejszy pobor pradu</option></select> W5500: 10 Mb/s to ok. 55 mA mniej niz 100 Mb/s, a do pobierania i logow wystarcza; po zapisie restart Pico; full duplex: ustaw tak samo port przelacznika (bez autonegocjacji); brak lacza 15 s = powrot do AUTO</td></tr>
+ <tr><td>Predkosc lacza Ethernet</td><td><select id="sEp"><option value="0">AUTO</option><option value="101">100 Mb/s full duplex</option><option value="100">100 Mb/s half duplex</option><option value="11">10 Mb/s full duplex</option><option value="10">10 Mb/s half duplex</option></select> po zapisie restart Pico</td></tr>
+ <tr><td>Adres MAC Ethernetu</td><td><select id="sEmt" onchange="document.getElementById('sEmc').disabled=this.value!='2'"><option value="0">staly z identyfikatora Pico (domyslnie)</option><option value="1">losowy przy kazdym starcie Pico</option><option value="2">wlasny</option></select> <input id="sEmc" size="17" placeholder="02:00:00:00:00:01"> teraz: <span id="sEma"></span></td></tr>
  <tr><td>Staly adres Ethernet</td><td class="ipw">IP <input id="sEip" class="ip" placeholder="puste = DHCP"> maska <input id="sEmk" class="ip" placeholder="255.255.255.0">
    brama <input id="sEgw" class="ip"> DNS <input id="sEdn" class="ip" placeholder="= brama"></td></tr>
  </table>
@@ -2704,7 +2746,7 @@ const char PAGE[] PROGMEM = R"HTML(<!DOCTYPE html><html><head><meta charset="utf
  <tr><td>Wezly w AP Pico: UDP multicast</td><td><select id="sAc"><option value="0">wylaczony</option><option value="1">wlaczony - pakiety Meshtastic UDP miedzy AP a siecia lokalna (Ethernet), w obie strony</option></select></td></tr>
  <tr><td>Brak odpowiedzi wezla (min)</td><td><input id="sOdp" type="number" min="0" max="1440" style="width:70px"> <span style="color:#aaa">(0 = wylaczone, 5-1440)</span></td></tr>
  <tr><td>Pin resetu wezla</td><td><input id="sRp" type="hidden" value="22"><b>GP22 (pin 29)</b> <span style="color:#aaa">(staly)</span><br>
-   <select id="sRh"><option value="1">impuls 3,3 V (stan wysoki) - np. tranzystor/MOSFET zwiera RST wezla</option><option value="0">impuls 0 V (stan niski) - np. TPS2553: odciecie zasilania wezla</option></select>
+   <select id="sRh"><option value="0">impuls 0 V (stan niski, domyslnie) - np. TPS2553 (EN aktywne wysokim): odciecie zasilania wezla</option><option value="1">impuls 3,3 V (stan wysoki) - np. tranzystor/MOSFET zwiera RST wezla albo TPS2552D (EN aktywne niskim): odciecie zasilania</option></select>
    czas impulsu <input id="sRs" type="number" min="1" max="60" style="width:45px"> s<br>
    <span style="color:#aaa">Poza impulsem pin trzyma stan przeciwny. Zajete: Modbus GP0-2, zew. flash GP4-7, termostat GP15, Ethernet W5500-mini GP8-13, HAT W5100S GP16-21</span></td></tr>
  </table>
@@ -3077,14 +3119,14 @@ async function togSet(){
   document.getElementById(v.sta=='1'?'mSTA':'mAP').checked=true;
   document.getElementById('sCh').value=v.ch||'1'; document.getElementById('sSnd').value=v.senders||''; document.getElementById('sUrl').value=v.url||'';
   document.getElementById('sOdp').value=v.brak_odp||'0'; document.getElementById('sHop').value=v.hop||'3'; document.getElementById('sStr').value=v.strona||'1'; 
-  document.getElementById('sRs').value=v.rst_sek||'5'; document.getElementById('sRh').value=v.rst_hi||'1';
+  document.getElementById('sRs').value=v.rst_sek||'5'; document.getElementById('sRh').value=v.rst_hi||'0';
   document.getElementById('sPmT').value=v.pm_time||'0'; document.getElementById('sPmC').value=v.pm_czuw||'30';
   document.getElementById('sIpA').value=v.ip_allow||''; document.getElementById('sNt').value=v.net_test===undefined?'google.com':v.net_test;
   document.getElementById('sNaz').value=v.nazwa||'pico-flasher';
   document.getElementById('sMq').value=v.mqtt_proxy||'0'; document.getElementById('sLm').value=v.log_mqtt_pomin||'1'; document.getElementById('sLn').value=v.log_noch_pomin||'0'; document.getElementById('sMqd').value=v.mqtt_down||'0';
   document.getElementById('sAm').value=v.ap_mqtt||'0'; document.getElementById('sAb').value=v.ap_broker||'loranet.pl:1883';
   document.getElementById('sAt').value=v.ap_tls||'0'; document.getElementById('sAn').value=v.ap_ntp||'0'; document.getElementById('sAc').value=v.ap_mcast||'0';
-  document.getElementById('sNet').value=v.net_mode||'wifi'; document.getElementById('sEm').value=v.eth_mod||'0'; document.getElementById('sEs').value=v.eth_spi||'10'; document.getElementById('sEi').value=v.eth_int||'1'; document.getElementById('sEp').value=v.eth_pred||'0'; document.getElementById('sLa').value=v.log_api_auto||'1'; document.getElementById('sZf').value=v.zew_flash||'1'; document.getElementById('sXs').value=v.xf_spi||'20'; document.getElementById('xfSt').textContent=v.xf_txt||''; document.getElementById('sZl').value=v.zas_lora||'1'; document.getElementById('sLf').value=v.log_flash||'1'; document.getElementById('sLfl').value=v.log_filtr||''; document.getElementById('sPl').value=v.plytka||'1'; document.getElementById('sMs').value=v.mail_serwer||''; document.getElementById('sMo').value=v.mail_okres||'7'; document.getElementById('sMa').value=v.mail_alarm||'1';
+  document.getElementById('sNet').value=v.net_mode||'wifi'; document.getElementById('sEm').value=v.eth_mod||'0'; document.getElementById('sEs').value=v.eth_spi||'10'; document.getElementById('sEi').value=v.eth_int||'1'; document.getElementById('sEp').value=v.eth_pred||'0'; document.getElementById('sEmt').value=v.eth_mac_tryb||'0'; document.getElementById('sEmc').value=v.eth_mac||''; document.getElementById('sEmc').disabled=(v.eth_mac_tryb||'0')!='2'; document.getElementById('sEma').textContent=v.eth_mac_akt||'-'; document.getElementById('sLa').value=v.log_api_auto||'1'; document.getElementById('sZf').value=v.zew_flash||'1'; document.getElementById('sXs').value=v.xf_spi||'20'; document.getElementById('xfSt').textContent=v.xf_txt||''; document.getElementById('sZl').value=v.zas_lora||'1'; document.getElementById('sLf').value=v.log_flash||'1'; document.getElementById('sLfl').value=v.log_filtr||''; document.getElementById('sPl').value=v.plytka||'1'; document.getElementById('sMs').value=v.mail_serwer||''; document.getElementById('sMo').value=v.mail_okres||'7'; document.getElementById('sMa').value=v.mail_alarm||'1';
   document.getElementById('sTz').value=v.term_zr||'0'; document.getElementById('sTa').value=v.term_zal||'2.0'; document.getElementById('sTw').value=v.term_wyl||'5.0';
   document.getElementById('sTb').value=v.term_brak_min||'30'; document.getElementById('sTbz').value=v.term_brak||'0'; document.getElementById('sTn').value=v.term_nisko||'0'; document.getElementById('sTp').value=v.term_pop||'0.0';
   mbRows(); document.getElementById('sMbo').value=v.mb_on||'0'; document.getElementById('sMbb').value=v.mb_baud||'9600'; document.getElementById('sMbt').value=v.mb_odpyt||'30';
@@ -3111,7 +3153,7 @@ async function zapiszUst(){
   if(g('sTok')!=g('sTok2')){ alert('Haslo strony (token): oba pola musza byc takie same'); return; }
   if(g('sApP')!=g('sApP2')){ alert('Haslo AP: oba pola musza byc takie same'); return; }
   if(!confirm('Zapisac ustawienia i zrestartowac Pico?'+(sta=='1'?'\nPico przejdzie w tryb STA - strona bedzie pod innym adresem.':''))) return;
-  const b=new URLSearchParams({ap_ssid:g('sApS'),ap_pass:g('sApP'),sta:sta,sta_ssid:g('sStS'),sta_pass:g('sStP'),ch:g('sCh'),senders:g('sSnd'),url:g('sUrl'),brak_odp:g('sOdp'),rst_pin:g('sRp'),rst_sek:g('sRs'),rst_hi:g('sRh'),pm_time:g('sPmT'),pm_czuw:g('sPmC'),v_kor:g('sVk'),v_prog:g('sVp'),ip_allow:g('sIpA'),net_test:g('sNt'),nazwa:g('sNaz'),mqtt_proxy:g('sMq'),log_mqtt_pomin:g('sLm'),log_noch_pomin:g('sLn'),mqtt_down:g('sMqd'),ap_mqtt:g('sAm'),ap_broker:g('sAb'),ap_tls:g('sAt'),ap_ntp:g('sAn'),ap_mcast:g('sAc'),net_mode:g('sNet'),eth_mod:g('sEm'),eth_spi:g('sEs'),eth_int:g('sEi'),eth_pred:g('sEp'),log_api_auto:g('sLa'),zew_flash:g('sZf'),xf_spi:g('sXs'),zas_lora:g('sZl'),log_flash:g('sLf'),log_filtr:g('sLfl'),plytka:g('sPl'),mail_serwer:g('sMs'),mail_okres:g('sMo'),mail_alarm:g('sMa'),term_zr:g('sTz'),term_zal:g('sTa'),term_wyl:g('sTw'),term_brak_min:g('sTb'),term_brak:g('sTbz'),term_nisko:g('sTn'),term_pop:g('sTp'),mb_on:g('sMbo'),mb_baud:g('sMbb'),mb_odpyt:g('sMbt'),mb_wysyl:g('sMbw'),term_mb:g('sTm'),...mbZbierz(),mail_on:g('sMon'),mail_login:g('sMl'),mail_haslo:g('sMh'),mail_do:g('sMd'),hop:g('sHop'),strona:g('sStr'),sta_ip:g('sSip'),sta_mask:g('sSmk'),sta_gw:g('sSgw'),sta_dns:g('sSdn'),eth_ip:g('sEip'),eth_mask:g('sEmk'),eth_gw:g('sEgw'),eth_dns:g('sEdn'),
+  const b=new URLSearchParams({ap_ssid:g('sApS'),ap_pass:g('sApP'),sta:sta,sta_ssid:g('sStS'),sta_pass:g('sStP'),ch:g('sCh'),senders:g('sSnd'),url:g('sUrl'),brak_odp:g('sOdp'),rst_pin:g('sRp'),rst_sek:g('sRs'),rst_hi:g('sRh'),pm_time:g('sPmT'),pm_czuw:g('sPmC'),v_kor:g('sVk'),v_prog:g('sVp'),ip_allow:g('sIpA'),net_test:g('sNt'),nazwa:g('sNaz'),mqtt_proxy:g('sMq'),log_mqtt_pomin:g('sLm'),log_noch_pomin:g('sLn'),mqtt_down:g('sMqd'),ap_mqtt:g('sAm'),ap_broker:g('sAb'),ap_tls:g('sAt'),ap_ntp:g('sAn'),ap_mcast:g('sAc'),net_mode:g('sNet'),eth_mod:g('sEm'),eth_spi:g('sEs'),eth_int:g('sEi'),eth_pred:g('sEp'),eth_mac_tryb:g('sEmt'),eth_mac:g('sEmc'),log_api_auto:g('sLa'),zew_flash:g('sZf'),xf_spi:g('sXs'),zas_lora:g('sZl'),log_flash:g('sLf'),log_filtr:g('sLfl'),plytka:g('sPl'),mail_serwer:g('sMs'),mail_okres:g('sMo'),mail_alarm:g('sMa'),term_zr:g('sTz'),term_zal:g('sTa'),term_wyl:g('sTw'),term_brak_min:g('sTb'),term_brak:g('sTbz'),term_nisko:g('sTn'),term_pop:g('sTp'),mb_on:g('sMbo'),mb_baud:g('sMbb'),mb_odpyt:g('sMbt'),mb_wysyl:g('sMbw'),term_mb:g('sTm'),...mbZbierz(),mail_on:g('sMon'),mail_login:g('sMl'),mail_haslo:g('sMh'),mail_do:g('sMd'),hop:g('sHop'),strona:g('sStr'),sta_ip:g('sSip'),sta_mask:g('sSmk'),sta_gw:g('sSgw'),sta_dns:g('sSdn'),eth_ip:g('sEip'),eth_mask:g('sEmk'),eth_gw:g('sEgw'),eth_dns:g('sEdn'),
     cmd_on:g('c0'),cmd_sleep:g('c1'),cmd_ap_on:g('c2'),cmd_ap_off:g('c3'),cmd_temp:g('c4'),lora_adr:g('sAdr'),adr_wymag:g('sAdw')});
   if(document.getElementById('k0')) KRT.forEach((d,i)=>b.set('krt'+i,g('k'+i)));
   if(g('sTok')){ if(g('sTok').length<12){ alert('Haslo strony: min. 12 znakow'); return; }
@@ -4058,8 +4100,8 @@ void loadSettings() {
   cfg.apSsid = DEF_AP_SSID; cfg.apPass = DEF_AP_PASS; cfg.tokSol = cfg.tokHash = ""; cfg.tokSlabe = true;
   String tokJawny;                                     // do 0.39 haslo bylo zapisane jawnie - zamiana na skrot
   cfg.staSsid = ""; cfg.staPass = ""; cfg.sta = false; cfg.ch = 1; cfg.senders = ""; cfg.url = ""; cfg.logOn = true;
-  cfg.brakOdp = 0; cfg.rstPin = 22; cfg.rstSek = 5; cfg.rstHigh = true;
-  cfg.pmTime = "0"; cfg.pmCzuw = 30; cfg.vKor = 0; cfg.vProg = 0; cfg.ipAllow = ""; cfg.netTest = "google.com"; cfg.dgDo = 0; cfg.mtCzas = 0; cfg.mtCzasP = 0xFFFFFFFFu; cfg.netMode = "wifi"; cfg.ethMod = 0; cfg.ethSpi = 10; cfg.ethInt = true; cfg.ethPred = 0; cfg.xfSpi = 20; cfg.logApiAuto = true; cfg.zasLora = true; cfg.logFlash = true; cfg.zewFlash = true; cfg.logFiltr = ""; cfg.mailSerwer = cfg.mailLogin = cfg.mailHaslo = cfg.mailDo = ""; cfg.mailOn = false; cfg.plytka = true; cfg.mailOkres = 7; cfg.mailAlarm = true; cfg.termZr = 0; cfg.termZal = 2; cfg.termWyl = 5; cfg.termPop = 0; cfg.termBrakMin = 30; cfg.termBrakZal = false; cfg.termNisko = false;
+  cfg.brakOdp = 0; cfg.rstPin = 22; cfg.rstSek = 5; cfg.rstHigh = false;   // od 1.00.c domyslnie TPS2553 (impuls 0 V)
+  cfg.pmTime = "0"; cfg.pmCzuw = 30; cfg.vKor = 0; cfg.vProg = 0; cfg.ipAllow = ""; cfg.netTest = "google.com"; cfg.dgDo = 0; cfg.mtCzas = 0; cfg.mtCzasP = 0xFFFFFFFFu; cfg.netMode = "wifi"; cfg.ethMod = 0; cfg.ethSpi = 10; cfg.ethInt = true; cfg.ethPred = 0; cfg.ethMacTryb = 0; cfg.ethMac = ""; cfg.xfSpi = 20; cfg.logApiAuto = true; cfg.zasLora = true; cfg.logFlash = true; cfg.zewFlash = true; cfg.logFiltr = ""; cfg.mailSerwer = cfg.mailLogin = cfg.mailHaslo = cfg.mailDo = ""; cfg.mailOn = false; cfg.plytka = true; cfg.mailOkres = 7; cfg.mailAlarm = true; cfg.termZr = 0; cfg.termZal = 2; cfg.termWyl = 5; cfg.termPop = 0; cfg.termBrakMin = 30; cfg.termBrakZal = false; cfg.termNisko = false;
   cfg.mbOn = false; cfg.mbBaud = 9600; cfg.mbOdpyt = 30; cfg.mbWysyl = 15; cfg.termMb = 1; for (auto& m : cfg.mb) m = ""; cfg.strona = true; cfg.hop = 3; cfg.staIp = cfg.staMask = cfg.staGw = cfg.staDns = "";
   cfg.ethIp = cfg.ethMask = cfg.ethGw = cfg.ethDns = ""; cfg.fwOst = ""; cfg.picoId = ""; cfg.nazwa = MDNS_NAME; cfg.mqttProxy = false; cfg.logBezMqtt = true; cfg.logBezNoCh = false; cfg.mqttDown = false; cfg.wezelOk = false; cfg.apMqtt = cfg.apTls = cfg.apNtp = cfg.apMcast = false; cfg.apBroker = "loranet.pl:1883"; cfg.apWez = "";
   for (int i = 0; i < 5; i++) cfg.cmd[i] = CMD_DEF[i];
@@ -4107,6 +4149,8 @@ void loadSettings() {
     else if (k == "xf_spi") { int x = v.toInt(); cfg.xfSpi = (x == 4 || x == 10 || x == 30) ? x : 20; }
     else if (k == "eth_int") cfg.ethInt = v.toInt() != 0;
     else if (k == "eth_pred") { int x = v.toInt(); cfg.ethPred = (x == 10 || x == 100 || x == 11 || x == 101) ? x : 0; }
+    else if (k == "eth_mac_tryb") { int x = v.toInt(); cfg.ethMacTryb = (x == 1 || x == 2) ? x : 0; }
+    else if (k == "eth_mac") cfg.ethMac = v;
     else if (k == "eth_spi") { int x = v.toInt(); cfg.ethSpi = (x == 4 || x == 20 || x == 30) ? x : 10; }
     else if (k == "log_api_auto") cfg.logApiAuto = (v != "0");
     else if (k == "mqtt_proxy") cfg.mqttProxy = (v == "1");
@@ -4221,7 +4265,7 @@ bool saveSettings() {
   apS(t, "net_test=%s\n", cfg.netTest.c_str());
   if (cfg.pkgKlucz.length()) apS(t, "pkg_key=%s\n", cfg.pkgKlucz.c_str());   // tylko w pliku ustawien - nigdy na stronie / w skrypcie
   apS(t, "dg_do=%lu\nmt_czas=%lu\nmt_czas_pico=%lu\n", (unsigned long)cfg.dgDo, (unsigned long)cfg.mtCzas, (unsigned long)cfg.mtCzasP);
-  apS(t, "eth_spi=%d\neth_int=%d\neth_pred=%d\n", cfg.ethSpi, cfg.ethInt ? 1 : 0, cfg.ethPred);
+  apS(t, "eth_spi=%d\neth_int=%d\neth_pred=%d\neth_mac_tryb=%d\neth_mac=%s\n", cfg.ethSpi, cfg.ethInt ? 1 : 0, cfg.ethPred, cfg.ethMacTryb, cfg.ethMac.c_str());
   apS(t, "xf_spi=%d\n", cfg.xfSpi);
   apS(t, "eth_mod=%d\nlog_api_auto=%d\nzas_lora=%d\nlog_flash=%d\nstrona=%d\nhop=%d\n", cfg.ethMod, cfg.logApiAuto ? 1 : 0, cfg.zasLora ? 1 : 0, cfg.logFlash ? 1 : 0, cfg.strona ? 1 : 0, cfg.hop);
   apS(t, "zew_flash=%d\n", cfg.zewFlash ? 1 : 0);
@@ -4252,7 +4296,7 @@ void handleSettingsGet() {      // hasel nie odsylamy
               "\n" + CMD_KEYS[3] + "=" + cfg.cmd[3] + "\n" + CMD_KEYS[4] + "=" + cfg.cmd[4] + "\n" + krtTxt() +
               "brak_odp=" + cfg.brakOdp + "\nrst_pin=" + cfg.rstPin + "\nrst_sek=" + cfg.rstSek + "\nrst_hi=" + (cfg.rstHigh ? "1" : "0") + "\n" +
               "pm_time=" + cfg.pmTime + "\npm_czuw=" + cfg.pmCzuw + "\npm_on=" + (pmActive() ? "1" : "0") + "\n" +
-              "v_kor=" + String(cfg.vKor, 2) + "\nv_prog=" + String(cfg.vProg, 2) + "\nip_allow=" + cfg.ipAllow + "\nnet_test=" + cfg.netTest + "\nnet_mode=" + cfg.netMode + "\neth_mod=" + String(cfg.ethMod) + "\nxf_spi=" + String(cfg.xfSpi) + "\neth_spi=" + String(cfg.ethSpi) + "\neth_int=" + (cfg.ethInt ? "1" : "0") + "\neth_pred=" + String(cfg.ethPred) + "\nlog_api_auto=" + (cfg.logApiAuto ? "1" : "0") + "\nzas_lora=" + (cfg.zasLora ? "1" : "0") + "\nlog_flash=" + (cfg.logFlash ? "1" : "0") + "\nzew_flash=" + (cfg.zewFlash ? "1" : "0") + "\nxf_txt=" + xfTxt() + "\nlog_filtr=" + cfg.logFiltr + "\nmail_on=" + (cfg.mailOn ? "1" : "0") + "\nmail_serwer=" + cfg.mailSerwer + "\nmail_login=" + cfg.mailLogin + "\nmail_do=" + cfg.mailDo + "\nmail_haslo=" + (cfg.mailHaslo.length() ? "(ustawione)" : "") + "\nplytka=" + (cfg.plytka ? "1" : "0") + "\nmail_okres=" + String(cfg.mailOkres) + "\nmail_alarm=" + (cfg.mailAlarm ? "1" : "0") +
+              "v_kor=" + String(cfg.vKor, 2) + "\nv_prog=" + String(cfg.vProg, 2) + "\nip_allow=" + cfg.ipAllow + "\nnet_test=" + cfg.netTest + "\nnet_mode=" + cfg.netMode + "\neth_mod=" + String(cfg.ethMod) + "\nxf_spi=" + String(cfg.xfSpi) + "\neth_spi=" + String(cfg.ethSpi) + "\neth_int=" + (cfg.ethInt ? "1" : "0") + "\neth_pred=" + String(cfg.ethPred) + "\neth_mac_tryb=" + String(cfg.ethMacTryb) + "\neth_mac=" + cfg.ethMac + "\neth_mac_akt=" + (ethMacOk ? macEthText(ethMacB) : String("")) + "\nlog_api_auto=" + (cfg.logApiAuto ? "1" : "0") + "\nzas_lora=" + (cfg.zasLora ? "1" : "0") + "\nlog_flash=" + (cfg.logFlash ? "1" : "0") + "\nzew_flash=" + (cfg.zewFlash ? "1" : "0") + "\nxf_txt=" + xfTxt() + "\nlog_filtr=" + cfg.logFiltr + "\nmail_on=" + (cfg.mailOn ? "1" : "0") + "\nmail_serwer=" + cfg.mailSerwer + "\nmail_login=" + cfg.mailLogin + "\nmail_do=" + cfg.mailDo + "\nmail_haslo=" + (cfg.mailHaslo.length() ? "(ustawione)" : "") + "\nplytka=" + (cfg.plytka ? "1" : "0") + "\nmail_okres=" + String(cfg.mailOkres) + "\nmail_alarm=" + (cfg.mailAlarm ? "1" : "0") +
          "\nterm_zr=" + String(cfg.termZr) + "\nterm_zal=" + String(cfg.termZal, 1) + "\nterm_wyl=" + String(cfg.termWyl, 1) + "\nterm_pop=" + String(cfg.termPop, 1) +
          "\nterm_brak_min=" + String(cfg.termBrakMin) + "\nterm_brak=" + (cfg.termBrakZal ? "1" : "0") + "\nterm_nisko=" + (cfg.termNisko ? "1" : "0") +
          "\nmb_on=" + (cfg.mbOn ? "1" : "0") + "\nmb_baud=" + String(cfg.mbBaud) + "\nmb_odpyt=" + String(cfg.mbOdpyt) + "\nmb_wysyl=" + String(cfg.mbWysyl) +
@@ -4324,6 +4368,10 @@ void handleSettingsPost() {
   if (server.hasArg("xf_spi"))   { int x = server.arg("xf_spi").toInt(); n.xfSpi = (x == 4 || x == 10 || x == 30) ? x : 20; }
   if (server.hasArg("eth_int"))  n.ethInt = server.arg("eth_int") != "0";
   if (server.hasArg("eth_pred")) { int x = server.arg("eth_pred").toInt(); n.ethPred = (x == 10 || x == 100 || x == 11 || x == 101) ? x : 0; }
+  if (server.hasArg("eth_mac_tryb")) { int x = server.arg("eth_mac_tryb").toInt(); n.ethMacTryb = (x == 1 || x == 2) ? x : 0; }
+  if (server.hasArg("eth_mac")) { String t = server.arg("eth_mac"); t.trim(); uint8_t mm[6];
+    if (!t.length() || macZTekstu(t, mm)) n.ethMac = t.length() ? macEthText(mm) : String("");   // zly wpis - zostaje poprzedni
+    if (n.ethMacTryb == 2 && !n.ethMac.length()) n.ethMacTryb = 0; }   // wlasny bez adresu = staly z ID Pico
   if (server.hasArg("eth_spi"))  { int x = server.arg("eth_spi").toInt(); n.ethSpi = (x == 4 || x == 20 || x == 30) ? x : 10; }
   if (server.hasArg("log_api_auto")) n.logApiAuto = server.arg("log_api_auto") != "0";
   if (server.hasArg("mqtt_proxy")) n.mqttProxy = server.arg("mqtt_proxy") == "1";
@@ -4457,7 +4505,7 @@ void handleSettingsPost() {
   if (!err.length() && !nazwaOk(n.nazwa)) err = "Nazwa Pico: 1-24 znaki, tylko male litery a-z, cyfry i myslnik (nie na poczatku ani na koncu), np. dach-dom";
   if (err.length()) { server.send(400, "text/plain", err); return; }
   bool wifiZmiana = n.nazwa != cfg.nazwa || n.apSsid != cfg.apSsid || n.apPass != cfg.apPass || n.sta != cfg.sta ||
-                    n.staSsid != cfg.staSsid || n.staPass != cfg.staPass || n.netMode != cfg.netMode || (netEth() && (n.ethMod != cfg.ethMod || n.ethSpi != cfg.ethSpi || n.ethInt != cfg.ethInt || n.ethPred != cfg.ethPred)) ||
+                    n.staSsid != cfg.staSsid || n.staPass != cfg.staPass || n.netMode != cfg.netMode || (netEth() && (n.ethMod != cfg.ethMod || n.ethSpi != cfg.ethSpi || n.ethInt != cfg.ethInt || n.ethPred != cfg.ethPred || n.ethMacTryb != cfg.ethMacTryb || n.ethMac != cfg.ethMac)) ||
                     n.staIp != cfg.staIp || n.staMask != cfg.staMask || n.staGw != cfg.staGw || n.staDns != cfg.staDns ||
                     (netEth() && (n.ethIp != cfg.ethIp || n.ethMask != cfg.ethMask || n.ethGw != cfg.ethGw || n.ethDns != cfg.ethDns));
   int staryPin = cfg.rstPin;
@@ -4632,6 +4680,8 @@ static uint32_t nlFirst = 0, nlNext = 0, nlBytes = 0; // pliki /nl/<nr>.gz: najs
 uint32_t nlRozmiar() { return nlBytes; }
 static uint32_t mailNr = 0;                           // logi mailem: pierwszy niewyslany kawalek /nl/<nr>.gz
 static uint32_t mailStartMs = 0;                      // restart wezla -> komplet logow mailem (po 2 min)
+static uint32_t rstPlanMs = 0;                         // od 1.00.d: reset wezla zlecony przez Pico (po aktualizacji Pico) - inny powod maila
+static bool mailStartPlan = false;
 bool mailWl() { return cfg.mailOn && cfg.mailSerwer.length() && cfg.mailLogin.length() && cfg.mailDo.length(); }
 static uint32_t nlRawSesja = 0, nlGzSesja = 0;        // od startu: tekst i .gz zapisane do flasha (szacunek godzin)
 static uint32_t flogSaved = 0, flogLastMs = 0;
@@ -4867,7 +4917,12 @@ void logFlashService() {
     bootStan = 0;
     logf(bootMesh ? "[PICO] Start wezla zapisany osobno (%u B) - przycisk Pobierz starty wezla\n"
                   : "[PICO] Start wezla zapisany osobno jako NIEPELNY (%u B, bez baneru - poczatek zginal) - przycisk Pobierz starty wezla\n", (unsigned)bootLen);
-    if (!mailStartMs) mailStartMs = millis() | 1;      // komplet logow mailem po restarcie wezla
+    // Od 1.00.d: start po resecie zleconym przez Pico (po aktualizacji) - mail tylko z pelnym startem i z jasnym powodem;
+    // niepelny (poczatek zgubil restart hosta USB) zostaje do pobrania, bez maila - i tak poszedl mail "przed aktualizacja Pico".
+    bool plan = rstPlanMs && millis() - rstPlanMs < 180000UL;
+    rstPlanMs = 0;
+    if (plan && !bootMesh) logText("[PICO] Start wezla po resecie zleconym przez Pico (po aktualizacji) niepelny - bez maila\n");
+    else if (!mailStartMs) { mailStartMs = millis() | 1; mailStartPlan = plan; }   // komplet logow mailem po restarcie wezla
   }
   if (millis() - flogLastMs > 3600000UL && !flashCzeka()) flushLogToFlash("co godzine");
   else if (logTotal - flogSaved > NL_KAWALEK && (!flashCzeka() || logTotal - flogSaved > 2 * NL_KAWALEK)) flushLogToFlash("bufor RAM pelny");   // w trakcie startu wezla do 64 KB czeka w RAM (bufor 96 KB)
@@ -6192,7 +6247,8 @@ void mailService() {                                 // rdzen 0
       rodzaj = ileIp == 1 ? "ALARM: nieudane logowanie z " + String(alarmy[0].ip) : "ALARM: nieudane logowania z " + String(ileIp) + " adresów";
     }
     else if (cfg.mailOkres == -1) return;                                     // -1: logi automatycznie nie, tylko na zadanie
-    else if (cfg.mailOkres != -2 && mailStartMs && millis() - mailStartMs > 120000UL && !pelnyNiedawno) { tryb = 1; powod = "restart wezla"; rodzaj = "Logi po restarcie węzła"; }   // -2 (od 0.81): bez kompletow, tylko przyrost
+    else if (cfg.mailOkres != -2 && mailStartMs && millis() - mailStartMs > 120000UL && !pelnyNiedawno) { tryb = 1; powod = mailStartPlan ? "restart wezla zlecony przez Pico (po aktualizacji Pico)" : "restart wezla";
+      rodzaj = mailStartPlan ? "Logi po restarcie węzła (zleconym po aktualizacji Pico)" : "Logi po restarcie węzła"; }   // -2 (od 0.81): bez kompletow, tylko przyrost
     else if (!pelnyNiedawno && mailOkresMinal()) {
       tryb = 1; powod = cfg.mailOkres == 1 ? "raport dzienny" : "raport tygodniowy";
       rodzaj = cfg.mailOkres == 1 ? "Raport dzienny – logi" : "Raport tygodniowy – logi";
@@ -6219,7 +6275,7 @@ void mailService() {                                 // rdzen 0
   mailHttpWl = false;
   if (mailOdrz) logf("[MAIL] W czasie wysylki odrzucono %u zapyta%s strony/skryptu (odpowiedz: Pico zajete)\n", (unsigned)mailOdrz, mailOdrz == 1 ? "nie" : "n");
   if (wyslany) {
-    mailProbaMs = 0; if (tryb == 1 || tryb == 2) mailStartMs = 0;
+    mailProbaMs = 0; if (tryb == 1 || tryb == 2) { mailStartMs = 0; mailStartPlan = false; }
     if (tryb != 3) zdOdMaila = 0;                    // zdarzenia poszly w zalaczniku
     if (tryb == 3) { alarmIle = 0; alarmOdMs = 0; alarmMailMs = millis() | 1; }
     if (lora) queueLora("PICO: logi wyslane mailem do " + cfg.mailDo, 0);
@@ -6250,9 +6306,23 @@ void mailPrzedAktualizacja(bool picoUpd) {
   const char* co = picoUpd ? "aktualizacja Pico" : "pakietem firmware";
   String err; rp2040.wdt_reset();
   logf("[PICO] Przed %s: wysylam mailem niewyslane logi wezla (potem zostana usuniete)\n", co);
-  if (!mailWyslij(1, picoUpd ? "przed aktualizacja Pico" : "przed pakietem firmware",
-                  picoUpd ? "Logi przed aktualizacją Pico" : "Logi przed pakietem firmware", err))
-    logf("[MAIL] BLAD (przed %s): %s - logi zostana usuniete bez wysylki\n", co, err.c_str());
+  // od 1.00.i: do 3 prob co 10 s - pojedyncza chwilowa odmowa TLS serwera poczty kasowala logi bez wysylki
+  // (logi i tak musza zniknac: po aktualizacji Pico LittleFS jest formatowany, pakiet wezla zajmuje ich miejsce)
+  bool ok = false; int prob = 0; const uint32_t t0 = millis();
+  for (int proba = 1; proba <= 3 && !ok; proba++) {
+    if (proba > 1) {
+      if (millis() - t0 > 120000) break;              // skrypt czeka na /fw_begin do 240 s - bez ponowien po dlugiej nieudanej probie
+      logf("[MAIL] Proba %d/3 za 10 s (poprzednia: %s)\n", proba, err.c_str());
+      for (int i = 0; i < 20; i++) { delay(500); rp2040.wdt_reset(); }
+      if (!netDostep()) break;
+    }
+    err = ""; prob++;
+    ok = mailWyslij(1, picoUpd ? "przed aktualizacja Pico" : "przed pakietem firmware",
+                    picoUpd ? "Logi przed aktualizacją Pico" : "Logi przed pakietem firmware", err);
+    rp2040.wdt_reset();
+  }
+  if (!ok)
+    logf("[MAIL] BLAD (przed %s, prob: %d): %s - logi zostana usuniete bez wysylki\n", co, prob, err.c_str());
   logf("[PICO] Stos rdzenia 0: najmniejszy zapas od startu %lu B (z 8192)\n", (unsigned long)stos0Wolne());   // od 0.97.r: diagnostyka
   rp2040.wdt_reset();
 }
@@ -6600,8 +6670,11 @@ void ethPredkosc(bool autoTez = false) {               // autoTez: takze AUTO wp
   };
   uint8_t po;
   uint32_t irq = save_and_disable_interrupts();
-  if (cfg.ethMod == 0) {                              // W5500 PHYCFGR 0x2E: OPMD=1, OPMDC 100 = 100 HDX z autonegocjacja, 000 = 10 HDX
-    // OPMDC: 100 = 100 HDX z AN, 011 = 100 FDX, 000 = 10 HDX, 001 = 10 FDX, 111 = AUTO
+  if (cfg.ethMod == 0) {                              // W5500 PHYCFGR 0x2E: OPMD=1 + OPMDC
+    // OPMDC: 010 = 100 HDX, 011 = 100 FDX, 000 = 10 HDX, 001 = 10 FDX (bez autonegocjacji), 111 = AUTO
+    // 100 = 100 HDX z autonegocjacja (oglasza tylko 100 half - dogada sie z kazdym switchem). 1.00.a ujednolicila to
+    // z W5100S (0x50, bez AN) - test 15.12: brak lacza na zwyklym porcie switcha, wiec od 1.00.c znowu 0x60.
+    // W5100S nie ma trybu "AN z jedna predkoscia" - tam 100 half zostaje bez autonegocjacji.
     uint8_t v = cfg.ethPred == 100 ? 0x60 : cfg.ethPred == 101 ? 0x58 : cfg.ethPred == 10 ? 0x40 : cfg.ethPred == 11 ? 0x48 : 0x78;
     ramka(0x00, 0x2E, 0x04, v); busy_wait_us(2000);   // RST=0 - zapis trybu
     ramka(0x00, 0x2E, 0x04, v | 0x80); busy_wait_us(2000);   // RST=1 - PHY od nowa w nowym trybie
@@ -6619,8 +6692,90 @@ void ethPredkosc(bool autoTez = false) {               // autoTez: takze AUTO wp
   static int zgl = -1;                                // wpis tylko przy zmianie (nadzor Ethernetu wola to po kazdym ponownym uruchomieniu modulu)
   if (cfg.ethPred == zgl) return;
   zgl = cfg.ethPred;
-  if (cfg.ethPred) logf("[PICO] Ethernet: lacze wymuszone %s (rejestr 0x%02X)\n", ethPredTxt().c_str(), po);
+  if (cfg.ethPred) logf("[PICO] Ethernet: lacze %s %s (rejestr 0x%02X)%s%s\n", cfg.ethMod == 0 && cfg.ethPred == 100 ? "ograniczone do" : "wymuszone",
+                        ethPredTxt().c_str(), po,
+                        (cfg.ethPred & 1) ? " - port switcha tez ustaw recznie na full, inaczej switch przyjmie half i duplex sie nie zgodzi" : "",
+                        cfg.ethMod == 1 ? " - W5100S bez autonegocjacji nie ma auto-MDIX: lacze tylko z kablem krosowanym albo portem switcha z auto-MDIX" : "");
   else logText("[PICO] Ethernet: lacze AUTO (autonegocjacja) przywrocone\n");
+}
+// Od 1.00.a: rejestr modulu wprost po SPI (przerwania wylaczone - lwIP obsluguje modul w przerwaniu). blok: tylko W5500.
+static uint8_t ethRd(uint16_t a, uint8_t blok = 0) {
+  const EthPiny& m = ETH_MOD[cfg.ethMod];
+  SPIClass& sp = cfg.ethMod == 0 ? SPI1 : SPI;
+  uint32_t irq = save_and_disable_interrupts();
+  sp.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(m.cs, LOW);
+  if (cfg.ethMod == 1) { sp.transfer(0x0F); sp.transfer(a >> 8); sp.transfer(a & 0xFF); }
+  else { sp.transfer(a >> 8); sp.transfer(a & 0xFF); sp.transfer(blok << 3); }
+  uint8_t v = sp.transfer(0x00);
+  digitalWrite(m.cs, HIGH);
+  sp.endTransaction();
+  restore_interrupts(irq);
+  return v;
+}
+// Od 1.00.a: opis lacza z rejestru PHY (predkosc, dupleks, autonegocjacja albo recznie) - do zdarzen przy kazdym adresie
+// Od 1.00.c: zaraz po resecie PHY rejestr bywa jeszcze nieustalony ("lacze ?" po powrocie do AUTO) - kilka prob co 50 ms,
+// a gdy dalej nic: surowa wartosc rejestru w nawiasie (diagnoza).
+static uint8_t ethLaczeSur = 0;
+String ethLaczeTxt1();
+String ethLaczeTxt() {
+  String t;
+  for (int i = 0; i < 6; i++) { t = ethLaczeTxt1(); if (t != "?" || !ethInit || !ethP) break; delay(50); rp2040.wdt_reset(); }
+  if (t == "?" && ethInit && ethP) { char b[24]; snprintf(b, sizeof(b), "? (rejestr 0x%02X)", ethLaczeSur); t = b; }
+  return t;
+}
+// Od 1.00.d: AUTO, a wyszedl half duplex = partner bez autonegocjacji (port switcha ustawiony recznie) - modul wybiera
+// wtedy half wedlug normy; jesli switch ma full, duplex sie nie zgadza (kolizje, bledy CRC przy wiekszym ruchu).
+static void ethHalfOstrz(const String& lacze) {
+  if (cfg.ethPred || lacze.indexOf("half duplex (AUTO)") < 0) return;
+  logText("[PICO] Ethernet: AUTO, a lacze half duplex - port switcha prawdopodobnie ustawiony recznie; jesli tam jest full duplex, "
+          "duplex sie nie zgadza (kolizje, bledy CRC) - wlacz autonegocjacje na porcie albo ustaw na nim half\n");
+}
+String ethLaczeTxt1() {
+  if (!ethInit || !ethP) return "?";
+  if (cfg.ethMod == 1) {                              // W5100S PHYSR0 0x3C: bit0 LNK, bit1 FSPD (1 = 10), bit2 FDPX (1 = half), bit5 AUTO (1 = wylaczona)
+    if ((ethLaczeSur = ethRd(0x0080)) != 0x51) return "?";
+    uint8_t s = ethLaczeSur = ethRd(0x003C);
+    if (!(s & 0x01)) return "brak";
+    return String((s & 0x02) ? "10" : "100") + " Mb/s " + ((s & 0x04) ? "half" : "full") + " duplex" +
+           ((s & 0x20) ? " (recznie)" : " (AUTO)");   // od 1.00.f: tryb Pico, nie wynik negocjacji (przy recznym porcie switcha jej nie ma)
+  }
+  // Od 1.00.d: obecnosc modulu po rejestrze wersji (0x04), nie po PHYCFGR - wartosc 0xFF jest poprawna (AUTO zapisane
+  // jako 0xF8 + lacze + 100 Mb/s + full duplex), a 1.00.c brala ja za brak odpowiedzi ("lacze ? (rejestr 0xFF)").
+  if ((ethLaczeSur = ethRd(0x0039)) != 0x04) return "?";
+  uint8_t s = ethLaczeSur = ethRd(0x002E);            // W5500 PHYCFGR: bit0 LNK, bit1 SPD (1 = 100), bit2 DPX (1 = full), bit6 OPMD, bity 5-3 OPMDC
+  if (!(s & 0x80)) return "?";                        // RST=0: PHY w trakcie resetu
+  if (!(s & 0x01)) return "brak";
+  uint8_t op = (s >> 3) & 7;
+  const char* tryb = (!(s & 0x40) || op == 7) ? " (AUTO)" : " (recznie)";   // OPMD=0: tryb z pinow modulu (zwykle AUTO); od 1.00.f krotko
+  return String((s & 0x02) ? "100" : "10") + " Mb/s " + ((s & 0x04) ? "full" : "half") + " duplex" + tryb;
+}
+// Od 1.00.a: wybrany modul nie odpowiada - sprawdzenie, czy na pinach drugiego modulu jest uklad WIZnet (rejestr wersji).
+// Tylko informacja w zdarzeniach i LoRa; ustawienie zmienia uzytkownik. Piny drugiego modulu zwalniane po sprawdzeniu.
+void ethInnyModul() {
+  int inny = cfg.ethMod == 0 ? 1 : 0;
+  const EthPiny& m = ETH_MOD[inny];
+  if (ethPinZajety(cfg.rstPin, inny)) return;        // pin resetu wezla na pinach drugiego modulu - nie ruszamy
+  if (inny == 0) { SPI1.setSCK(m.sck); SPI1.setTX(m.mosi); SPI1.setRX(m.miso); SPI1.begin(); }
+  else { SPI.setSCK(m.sck); SPI.setTX(m.mosi); SPI.setRX(m.miso); SPI.begin(); }
+  SPIClass& sp = inny == 0 ? SPI1 : SPI;
+  pinMode(m.cs, OUTPUT); digitalWrite(m.cs, HIGH);
+  pinMode(m.rst, OUTPUT); digitalWrite(m.rst, LOW); delay(50); digitalWrite(m.rst, HIGH); delay(150);
+  sp.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(m.cs, LOW);
+  if (inny == 1) { sp.transfer(0x0F); sp.transfer(0x00); sp.transfer(0x80); }   // W5100S VERR 0x0080
+  else { sp.transfer(0x00); sp.transfer(0x39); sp.transfer(0x00); }              // W5500 VERSIONR 0x0039
+  uint8_t v = sp.transfer(0x00);
+  digitalWrite(m.cs, HIGH);
+  sp.endTransaction();
+  sp.end();
+  pinMode(m.cs, INPUT); pinMode(m.rst, INPUT);
+  if (v != (inny == 1 ? 0x51 : 0x04)) {
+    logf("[PICO] Ethernet: na pinach drugiego modulu (%s) tez brak ukladu (odczyt 0x%02X) - sprawdz zasilanie i polaczenia\n", m.nazwa, v);
+    return;
+  }
+  logf("[PICO] Ethernet: wykryto %s - w ustawieniach wybrany jest %s; zmien \"Modul Ethernet\" na stronie i zapisz\n", m.nazwa, ETH_MOD[cfg.ethMod].nazwa);
+  queueLora(String("PICO: Ethernet - podlaczony jest ") + (inny == 1 ? "W5100S (HAT)" : "W5500-mini") + ", a w ustawieniach inny modul - zmien ustawienie", 120000);
 }
 int ethPhyLink() {
   if (cfg.ethMod == 1 && e51) {                       // W5100S (HAT): sterownik nie zglasza lacza - rejestr PHYSR0 (0x003C) wprost po SPI0
@@ -6657,47 +6812,80 @@ int ethPhyLink() {
 void lwipPollingPeriod(int ms) __attribute__((weak));   // weak: brak funkcji w rdzeniu = adres 0, nie blad kompilacji
 static const int ETH_ODPYT_MS = 5;
 
-// Od 0.97.l: W5100S (HAT) - watchdogi XIAO w przerwaniu pinu INT (IRQ 21): rdzen 0 krazy w obsludze lwIP, bo linia INT
-// zostaje w stanie niskim. Przypuszczenie: przerwanie inne niz od gniazda (IR: CONFLICT/UNREACH/PPPoE, IR2: WOL), ktorego
-// biblioteka nie kasuje. Tu: maskujemy je w IMR/IMR2 i kasujemy ewentualnie ustawione bity (zapis 1). Kontrola co 30 s,
-// wpis w zdarzeniach przy kazdym znalezionym bicie (najwyzej raz na godzine) - wtedy wiadomo, czy to bylo to.
-static uint32_t w51Skas = 0;
-void w51Przerwania(bool start) {
-  if (cfg.ethMod != 1 || !e51) return;
-  const EthPiny& m = ETH_MOD[1];
-  auto rd = [&](uint16_t a) -> uint8_t {
-    SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
-    digitalWrite(m.cs, LOW); SPI.transfer(0x0F); SPI.transfer(a >> 8); SPI.transfer(a & 0xFF); uint8_t v = SPI.transfer(0x00); digitalWrite(m.cs, HIGH);
-    SPI.endTransaction(); return v;
+// Od 0.97.l (W5100S), od 1.00.c takze W5500: flagi przerwan modulu inne niz od gniazd (IR bity 7-4: 0x80 konflikt IP,
+// 0x40 ICMP cel nieosiagalny, 0x20 PPPoE, 0x10 W5500: magic packet; W5100S IR2: WOL). Maskujemy je w IMR (nie ruszaja
+// linii INT) i kasujemy zapisem 1 - kontrola co 30 s. Modul w trybie MACRAW (IP robi lwIP na Pico) i tak podglada ruch
+// i sam ustawia te flagi, wiec to informacja o sieci, nie blad Pico. Przy "cel nieosiagalny" modul zapamietuje adres
+// i port, ktorych dotyczyl ICMP (UIPR/UPORTR) - idzie do wpisu. Wpis: 3 pierwsze od startu, potem najwyzej raz na 6 h;
+// liczniki w raporcie zasobow co 3 h.
+static uint32_t ethFlNieos = 0, ethFlInne = 0, ethFlWpisy = 0;
+void ethFlagi(bool start) {
+  if (!ethInit || !ethP) return;
+  const bool w51 = cfg.ethMod == 1;
+  if (w51 && !e51) return;
+  const EthPiny& m = ETH_MOD[cfg.ethMod];
+  SPIClass& sp = w51 ? SPI : SPI1;
+  auto tr = [&](uint16_t a, bool zapis, uint8_t d) -> uint8_t {   // W5100S: 0x0F czyt. / 0xF0 zapis; W5500: blok wspolny 0
+    sp.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+    digitalWrite(m.cs, LOW);
+    if (w51) { sp.transfer(zapis ? 0xF0 : 0x0F); sp.transfer(a >> 8); sp.transfer(a & 0xFF); }
+    else { sp.transfer(a >> 8); sp.transfer(a & 0xFF); sp.transfer(zapis ? 0x04 : 0x00); }
+    uint8_t v = sp.transfer(d); digitalWrite(m.cs, HIGH);
+    sp.endTransaction(); return v;
   };
-  auto wr = [&](uint16_t a, uint8_t d) {
-    SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
-    digitalWrite(m.cs, LOW); SPI.transfer(0xF0); SPI.transfer(a >> 8); SPI.transfer(a & 0xFF); SPI.transfer(d); digitalWrite(m.cs, HIGH);
-    SPI.endTransaction();
-  };
+  auto rd = [&](uint16_t a) -> uint8_t { return tr(a, false, 0x00); };
+  auto wr = [&](uint16_t a, uint8_t d) { tr(a, true, d); };
+  const uint16_t aUip = w51 ? 0x002A : 0x0028, aUpo = w51 ? 0x002E : 0x002C;
+  uint8_t uip[4] = {0, 0, 0, 0}; uint16_t upo = 0;
   uint32_t irq = save_and_disable_interrupts();       // lwIP obsluguje modul w przerwaniu - nie wchodzimy mu w srodek ramki
-  uint8_t ver = rd(0x0080), imr = rd(0x0016), ir = rd(0x0015), imr2 = rd(0x0021), ir2 = rd(0x0020);
-  if (ver == 0x51) {
-    if (imr & 0xF0) wr(0x0016, imr & 0x0F);           // zostaja tylko przerwania gniazd S0-S3
-    if (imr2) wr(0x0021, 0x00);
+  uint8_t ver = w51 ? rd(0x0080) : rd(0x0039), imr = rd(0x0016), ir = rd(0x0015), imr2 = 0, ir2 = 0;
+  bool ok = w51 ? ver == 0x51 : ver == 0x04;
+  if (ok) {
+    if (w51) { imr2 = rd(0x0021); ir2 = rd(0x0020); }
+    if (ir & 0x40) { for (int i = 0; i < 4; i++) uip[i] = rd(aUip + i); upo = (uint16_t)(rd(aUpo) << 8) | rd(aUpo + 1); }
+    if (imr & 0xF0) wr(0x0016, imr & 0x0F);           // zostaja tylko przerwania gniazd (W5500: IMR i tak 0x00)
+    if (w51 && imr2) wr(0x0021, 0x00);
     if (ir & 0xF0) wr(0x0015, ir & 0xF0);             // kasowanie: zapis 1
-    if (ir2) wr(0x0020, ir2);
+    if (w51 && ir2) wr(0x0020, ir2);
   }
   restore_interrupts(irq);
-  if (ver != 0x51) return;
-  if (start) logf("[PICO] Ethernet W5100S: przerwania IMR 0x%02X IMR2 0x%02X, IR 0x%02X IR2 0x%02X%s\n", imr, imr2, ir, ir2,
-                  ((imr & 0xF0) || imr2) ? " - przerwania inne niz gniazd zamaskowane" : "");
-  if ((ir & 0xF0) || ir2) {
-    w51Skas++;
-    static uint32_t tLog = 0;
-    if (!tLog || millis() - tLog > 3600000UL) { tLog = millis() | 1;
-      logf("[PICO] Ethernet W5100S: skasowane przerwanie inne niz gniazd (IR 0x%02X IR2 0x%02X, razem %lu)\n", ir, ir2, (unsigned long)w51Skas); }
+  if (!ok) return;
+  const char* mod = w51 ? "W5100S" : "W5500";
+  static bool imrRaz = false;                         // od 1.00.i: wpis tylko przy pierwszym uruchomieniu modulu po starcie Pico,
+  const bool imrInne = (imr & 0xF0) || imr2;          // pozniej (ponowne podniesienie interfejsu) tylko gdy trzeba bylo cos zamaskowac
+  if (start && w51 && (!imrRaz || imrInne)) {
+    imrRaz = true;
+    logf("[PICO] Ethernet W5100S: przerwania IMR 0x%02X IMR2 0x%02X, IR 0x%02X IR2 0x%02X%s\n", imr, imr2, ir, ir2,
+         imrInne ? " - przerwania inne niz gniazd zamaskowane" : "");
   }
+  ir &= 0x7F;                                         // od 1.00.e: konflikt IP (0x80) kasowany po cichu - w MACRAW modul ma IP 0.0.0.0,
+                                                      // wiec kazda sonda ARP (nadawca 0.0.0.0) wyglada na konflikt; flaga bez znaczenia
+  if (!(ir & 0xF0) && !ir2) return;
+  if (ir & 0x40) ethFlNieos++;
+  if ((ir & 0x30) || ir2) ethFlInne++;
+  static uint32_t tLog = 0;
+  if (ethFlWpisy >= 3 && tLog && millis() - tLog < 6 * 3600000UL) return;
+  ethFlWpisy++; tLog = millis() | 1;
+  String t;
+  if (ir & 0x40) {
+    char b[64]; snprintf(b, sizeof(b), "ICMP cel nieosiagalny %u.%u.%u.%u port %u", uip[0], uip[1], uip[2], uip[3], upo);
+    if (t.length()) t += ", ";
+    t += b;
+  }
+  if ((ir & 0x30) || ir2) { if (t.length()) t += ", "; t += "inne"; }
+  logf("[PICO] Ethernet %s: %s (flaga IR 0x%02X%s; lacznie: nieosiagalny %lu, inne %lu) - informacyjnie, flaga skasowana%s\n",
+       mod, t.c_str(), ir, ir2 ? (String(" IR2 0x") + String(ir2, HEX)).c_str() : "", (unsigned long)ethFlNieos,
+       (unsigned long)ethFlInne, ethFlWpisy == 3 ? "; kolejne wpisy najwyzej co 6 h, liczniki w raporcie zasobow" : "");
+}
+// Od 1.00.c: liczniki flag do raportu zasobow co 3 h (pusto, gdy zadnej nie bylo)
+String ethFlagiTxt() {
+  if (!ethFlNieos && !ethFlInne) return "";
+  return "; Ethernet flagi: ICMP nieosiagalny " + String(ethFlNieos) + ", inne " + String(ethFlInne);
 }
 bool ethBeginT() {                                    // begin() z pomiarem - dlugie blokuje petle (watchdog 8 s)
   uint32_t t0 = millis(); bool ok = eth.begin(); uint32_t d = millis() - t0;
   if (cfg.ethInt) gpio_pull_up(ETH_MOD[cfg.ethMod].irq);
-  if (ok) { ethPredkosc(); w51Przerwania(true); }   // modul po begin() od nowa - tryb lacza ponownie
+  if (ok) { ethPredkosc(); ethFlagi(true); }   // modul po begin() od nowa - tryb lacza ponownie
   if (d > 500) logf("[PICO] Ethernet: uruchomienie modulu trwalo %lu ms\n", (unsigned long)d);
   return ok;
 }
@@ -6707,7 +6895,7 @@ void ethService() {
   static uint32_t tSpr = 0, tBezAdr = 0, tRestart = 0, tProba = 0, tProbaB = 0; static int pLink = -2; static bool pAdr = false, pierwszy = true, proba = false; bool& wyl = ethWyl;
   if (!ethInit || !ethP || millis() - tSpr < 2000) return;
   tSpr = millis();
-  { static uint32_t t51 = 0; if (!ethWyl && millis() - t51 >= 30000) { t51 = millis(); w51Przerwania(false); } }   // od 0.97.l
+  { static uint32_t t51 = 0; if (!ethWyl && millis() - t51 >= 30000) { t51 = millis(); ethFlagi(false); } }   // od 0.97.l, W5500 od 1.00.c
   if (wyl) {                                           // interfejs wylaczony po utracie lacza - czekamy na kabel
     if (millis() - tProba < 3000) return;
     tProba = millis();
@@ -6737,7 +6925,10 @@ void ethService() {
   pLink = lk;
   if (adr != pAdr) {
     if (adr) {
-      logf("[PICO] Ethernet: adres %s%s\n", eth.localIP().toString().c_str(), cfg.ethIp.length() ? " (staly)" : (" (DHCP" + ethDzierzawaTxt() + ")").c_str());
+      String lz = ethLaczeTxt();
+      logf("[PICO] Ethernet: adres %s%s, lacze %s\n", eth.localIP().toString().c_str(), cfg.ethIp.length() ? " (staly)" : (" (DHCP" + ethDzierzawaTxt() + ")").c_str(),
+           lz.c_str());
+      ethHalfOstrz(lz);
       if (!timeFromNtp()) { setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); tzset(); NTP.begin("ntp.task.gda.pl", "pool.ntp.org"); }
     } else logText("[PICO] Ethernet: adres utracony\n");
     pAdr = adr;
@@ -6766,6 +6957,10 @@ void ethZapasService() {
     wifiReq = 0;
   } else if (up && wifiZapas && wifiState == 0 && millis() - tZmiana > 30000) {
     wifiZapas = false;
+    // od 1.00.i: trasa domyslna z powrotem na Ethernet. Biblioteka przejmuje ja tylko, gdy zadnej nie ma - w czasie
+    // Wi-Fi zapasowego trase domyslna mialo Wi-Fi, a po jego wylaczeniu nie zostawala zadna: brama (ta sama podsiec)
+    // odpowiadala, ale internet (mail TLS, NTP, MQTT) nie - az do restartu Pico (test rpc 16.12: 4 nieudane maile)
+    eth.setDefault();
     logf("[PICO] Ethernet wrocil (IP %s) - Wi-Fi zapasowe wylaczam\n", eth.localIP().toString().c_str());
     queueLora("PICO: Ethernet wrocil, IP " + eth.localIP().toString() + " - Wi-Fi zapasowe wylaczone", 0);
     wifiReq = 1;
@@ -6927,6 +7122,7 @@ bool ethStart() {
     else { SPI1.setSCK(m.sck); SPI1.setTX(m.mosi); SPI1.setRX(m.miso); static Wiznet5500lwIP o55(m.cs, SPI1, cfg.ethInt ? m.irq : -1); e55 = &o55; }
     // od 0.97: przerwanie INT mozna wylaczyc (odpytywanie modulu) - watchdogi XIAO w przerwaniu pinow (IO_IRQ_BANK0, blokada lwIP)
   }
+  pulMod = cfg.ethMod; pulCs = m.cs; pulIrqPin = m.irq;   // od 1.00.a: dla pulapki IRQ 21 (przerwanie straznika)
   eth.spi(cfg.ethSpi * 1000000);
   hostUstaw(); WiFi.setHostname(hostN);               // nazwa w DHCP dla Ethernetu (biblioteka bierze wspolna nazwe)
   bool odpSzybko = !cfg.ethInt && lwipPollingPeriod;  // od 0.97.m
@@ -6934,23 +7130,49 @@ bool ethStart() {
   logf("[PICO] Ethernet: SPI %d MHz, %s, lacze %s\n", cfg.ethSpi, cfg.ethInt ? "przerwanie INT" : odpSzybko ? (String("bez INT (odpytywanie co ") + ETH_ODPYT_MS + " ms)").c_str() : "bez INT (odpytywanie co 20 ms - brak lwipPollingPeriod w rdzeniu)",
        ethPredTxt().c_str());
   ethKonfig(true);
-  if (!eth.begin()) { logf("[PICO] Ethernet: nie wykryto modulu %s\n", m.nazwa); return false; }
+  ethMacUstaw();                                      // od 1.00.h: staly MAC (patrz ethMacUstaw)
+  logf("[PICO] Ethernet: MAC %s (%s)\n", macEthText(ethMacB).c_str(), cfg.ethMacTryb == 2 && cfg.ethMac.length() ? "wlasny" : cfg.ethMacTryb == 1 ? "losowy - nowy przy kazdym starcie Pico, adres z DHCP moze sie zmieniac" : "staly z identyfikatora Pico");
+  if (!eth.begin()) { logf("[PICO] Ethernet: nie wykryto modulu %s\n", m.nazwa); pulMod = -1; ethInnyModul(); return false; }
   ethInit = true;
   ethPredkosc();                                      // od 0.97: AUTO / 100 / 10 Mb/s
-  w51Przerwania(true);                                // od 0.97.l
+  ethFlagi(true);                                     // od 0.97.l (W5100S), od 1.00.c oba moduly
   lwipCtx = (async_context_threadsafe_background_t*)__getEthernetContext();   // od 0.97.n
   if (cfg.ethInt) gpio_pull_up(m.irq);                // od 0.97: pin INT nie wisi w powietrzu (RP2350 domyslnie podciaga w dol), np. w resecie modulu
+  // Od 1.00.b: przerwanie pinow (INT modulu -> obsluga lwIP i kontekstu async) ponizej priorytetu przerwan timera.
+  // Debugger (14-15.12) pokazal zakleszczenie: przy oddaniu blokady lwIP w przerwaniu pinow SDK uruchamia process_under_lock,
+  // ktore probuje dodac alarm do domyslnej puli (16 miejsc); pula pelna (free_head -1, alarm_id -1), bo zuzyte alarmy
+  // (m.in. sleep rdzenia 1) zwalnia dopiero przerwanie timera TIMER0_IRQ_3 - a przy rownym priorytecie (0x80) nie moze
+  // ono przerwac obslugi pinow -> petla bez konca -> watchdog. Nizszy priorytet pinow pozwala timerowi zwolnic alarmy.
+  if (cfg.ethInt) {
+    irq_set_priority(IO_IRQ_BANK0, 0xC0);
+    logf("[PICO] Ethernet: priorytet przerwania pinow 0x%02X (timer 0x%02X) - ochrona przed zakleszczeniem puli alarmow\n",
+         irq_get_priority(IO_IRQ_BANK0), irq_get_priority(TIMER0_IRQ_3));
+  }
+  // Od 1.00.g: najpierw fizyczne lacze (rejestr PHY), dopiero potem adres. Switch ze Spanning Tree trzyma port 15-30 s
+  // w stanach listening/learning (lacze jest, ramki nie przechodza) - 1.00.f czekala 15 s na ADRES i przy wymuszonej
+  // predkosci brala brak adresu za brak lacza (niepotrzebny powrot do AUTO), a w trybie eth wlaczala Wi-Fi zapasowe.
+  auto lacze = []() -> bool { int l = eth.link(); if (l == -1) l = ethPhyLink(); return l == 1; };
   uint32_t t0 = millis();
-  while (!eth.connected() && millis() - t0 < 15000) { delay(100); rp2040.wdt_reset(); }
-  if (!eth.connected() && cfg.ethPred) {              // od 0.97: wymuszona predkosc bez lacza (np. przelacznik bez 10 Mb/s) - powrot do AUTO na stale
-    logf("[PICO] Ethernet: brak lacza przy wymuszonym %s - ustawienie zmienione na AUTO\n", ethPredTxt().c_str());
-    queueLora("PICO: Ethernet bez lacza przy " + ethPredTxt() + " - wrocilem do AUTO", 120000);
+  while (!lacze() && millis() - t0 < 15000) { delay(100); rp2040.wdt_reset(); }
+  if (!lacze() && cfg.ethPred) {                      // od 0.97: wymuszona predkosc bez lacza (np. przelacznik bez 10 Mb/s) - powrot do AUTO na stale
+    logf("[PICO] Ethernet: brak lacza przy wymuszonym %s - ustawienie zmienione na AUTO%s\n", ethPredTxt().c_str(),
+         cfg.ethMod == 1 ? " (W5100S bez autonegocjacji nie ma auto-MDIX: potrzebny kabel krosowany albo port switcha z auto-MDIX)"
+                         : " (sprawdz ustawienie portu na switchu)");
+    queueLora("PICO: Ethernet bez lacza przy " + ethPredTxt() + " - wrocilem do AUTO, sprawdz port na switchu", 120000);
     cfg.ethPred = 0; saveSettings(); ethPredkosc(true);
     t0 = millis();
-    while (!eth.connected() && millis() - t0 < 15000) { delay(100); rp2040.wdt_reset(); }
+    while (!lacze() && millis() - t0 < 15000) { delay(100); rp2040.wdt_reset(); }
   }
-  if (!eth.connected()) { logf("[PICO] Ethernet: modul %s jest, ale brak adresu w 15 s (kabel / DHCP) - dziala dalej w tle\n", m.nazwa); return false; }
-  logf("[PICO] Ethernet polaczony: IP %s%s\n", eth.localIP().toString().c_str(), cfg.ethIp.length() ? "" : (" (DHCP" + ethDzierzawaTxt() + ")").c_str());
+  if (!lacze()) { logf("[PICO] Ethernet: modul %s jest, ale brak lacza w 15 s (kabel / switch) - dziala dalej w tle\n", m.nazwa); return false; }
+  t0 = millis();                                      // lacze jest - na adres do 45 s (STP + DHCP)
+  while (!eth.connected() && millis() - t0 < 45000) { delay(100); rp2040.wdt_reset(); }
+  if (!eth.connected()) { logf("[PICO] Ethernet: lacze jest, ale brak adresu w 45 s (DHCP / Spanning Tree na switchu) - dziala dalej w tle\n"); return false; }
+  if (millis() - t0 > 10000) logf("[PICO] Ethernet: adres dopiero po %lu s od lacza - switch ma prawdopodobnie Spanning Tree bez szybkiego portu (PortFast)\n",
+                                  (unsigned long)((millis() - t0) / 1000));
+  { String lz = ethLaczeTxt();
+    logf("[PICO] Ethernet polaczony: IP %s%s, lacze %s\n", eth.localIP().toString().c_str(), cfg.ethIp.length() ? "" : (" (DHCP" + ethDzierzawaTxt() + ")").c_str(),
+         lz.c_str());
+    ethHalfOstrz(lz); }
   setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); tzset();
   NTP.begin("ntp.task.gda.pl", "pool.ntp.org");
   NTP.waitSet([]() { rp2040.wdt_reset(); }, 5000);
@@ -7072,6 +7294,7 @@ void setup() {
   }
   else logText("[PICO] Normalny start\n");
   if (strazKopiaOk && strazKopia.hfMagic == HF_MAGIC) hfPokaz();   // od 0.92: twardy blad procesora przed restartem
+  if (strazKopiaOk && strazKopia.pulMagic == PUL_MAGIC) pulPokaz();   // od 1.00.a: pulapka IRQ 21 przed restartem
   if (strazKopiaOk && strazKopia.lw1N) {               // od 0.97.n: rdzen 1 z blokada lwIP przed restartem
     String t = "[PICO] DIAG: przed restartem rdzen 1 trzymal blokade lwIP: " + String(strazKopia.lw1N) + " probek; PC/LR:";
     for (int j = 0; j < 4; j++) if (strazKopia.lw1Pc[j]) t += " " + hex8(strazKopia.lw1Pc[j] & ~0x0FC00000u) + "/" + hex8(strazKopia.lw1Lr[j]);
@@ -7099,7 +7322,8 @@ void setup() {
     String hist = readFileStr(NODE_INFO_PATH), loraOld = readFileStr(PICO_LORA_FLAG);
     LittleFS.format(); LittleFS.begin();
     saveSettings();
-    if (loraOld.length()) queueLora(String("PICO: zaktualizowane ") + loraOld + " -> " + PICO_WYSW + ", ustawienia zachowane", 120000);
+    if (loraOld.length()) queueLora(loraOld == PICO_WYSW ? String("PICO: wgrane ponownie ") + PICO_WYSW + " (nowa kompilacja), ustawienia zachowane"   // od 1.00.i
+                                                         : String("PICO: zaktualizowane ") + loraOld + " -> " + PICO_WYSW + ", ustawienia zachowane", 120000);
     resetNodeAfterUpdate = true; picoUpdBoot = true;
     { File r = LittleFS.open(NODE_RST_PATH, "w"); if (r) { r.print("1"); r.close(); } }   // przetrwa restart Pico przed resetem wezla                     // wezel pamieta tryb API sprzed aktualizacji - reset = swiezy start i logi
     if (hist.length() && !malyOk) { File h = LittleFS.open(NODE_INFO_PATH, "w"); if (h) { h.print(hist); h.close(); } }
@@ -7661,6 +7885,57 @@ void plannedReboot() { watchdog_hw->scratch[2] = PLANNED_MAGIC; rp2040.reboot();
 // Co 10 ms przerwanie (najwyzszy priorytet) zapisuje PC i LR przerwanego kodu rdzenia 0 do scratch[6] i scratch[7].
 // Po restarcie z watchdoga adresy wskazuja funkcje, w ktorej rdzen 0 utknal: arm-none-eabi-addr2line -f -C -e <.elf> PC LR
 static volatile int strazAlarm = -1;
+// ---- Od 1.00.a: pulapka na zawieszenie w przerwaniu pinow (IRQ 21 - watchdogi XIAO z W5100S) ----
+// Straznik rdzenia 0 widzi przerwanie pinow (IO_IRQ_BANK0) w 100 kolejnych probkach (1 s bez przerwy) -> jednorazowo
+// zapis stanu do RAM .noinit (przetrwa restart z watchdoga, wpis w zdarzeniach po starcie): pin INT (poziom, wlaczenie,
+// zgloszenie), lwIP (__inLWIP, __needsIRQEN), rejestry przerwan i gniazda 0 modulu (tylko gdy SPI wolne - CS w gorze).
+// Potem wywolanie pustej funkcji pulapkaIrq21() - miejsce na pulapke debuggera (pulapka.gdb: hb pulapkaIrq21).
+extern "C" __attribute__((noinline, used)) void __not_in_flash_func(pulapkaIrq21)(void) { __asm volatile("nop" ::: "memory"); }
+static uint8_t __not_in_flash_func(pulSpi)(spi_hw_t* h, uint8_t b) {
+  while (!(h->sr & SPI_SSPSR_TNF_BITS)) {}
+  h->dr = b;
+  while (!(h->sr & SPI_SSPSR_RNE_BITS)) {}
+  return (uint8_t)h->dr;
+}
+static uint8_t __not_in_flash_func(pulRd)(spi_hw_t* h, uint16_t a, uint8_t blok) {
+  gpio_put(pulCs, 0);
+  if (pulMod == 1) { pulSpi(h, 0x0F); pulSpi(h, a >> 8); pulSpi(h, a & 0xFF); }      // W5100S: odczyt + adres 16 bit
+  else { pulSpi(h, a >> 8); pulSpi(h, a & 0xFF); pulSpi(h, blok << 3); }             // W5500: adres + blok, odczyt, VDM
+  uint8_t v = pulSpi(h, 0);
+  gpio_put(pulCs, 1);
+  return v;
+}
+static void __not_in_flash_func(pulapkaZapisz)(const uint32_t* ramka) {
+  strazRam.pulT = (uint32_t)(timer_hw->timerawl / 1000000u);   // s od startu (mod. 71 min - tylko orientacyjnie)
+  strazRam.pulPc = ramka[6]; strazRam.pulLr = ramka[5];
+  strazRam.pulGpioLo = strazRam.gpioLo;
+  strazRam.pulLwip = ((uint32_t)(__inLWIP & 0xFF)) | ((uint32_t)(__needsIRQEN ? 1 : 0) << 8);
+  int p = pulIrqPin;
+  if (p >= 0) {
+    uint32_t r = p / 8, sh = (p % 8) * 4;
+    strazRam.pulPin = (gpio_get(p) ? 1u : 0u) | ((uint32_t)p << 8) | 0x10000u;
+    strazRam.pulInte = (io_bank0_hw->proc0_irq_ctrl.inte[r] >> sh) & 0xFu;
+    strazRam.pulInts = (io_bank0_hw->proc0_irq_ctrl.ints[r] >> sh) & 0xFu;
+    strazRam.pulIntr = (io_bank0_hw->intr[r] >> sh) & 0xFu;
+  }
+  strazRam.pulSpi = 0;
+  if (pulMod >= 0 && pulCs >= 0) {
+    spi_hw_t* h = pulMod == 1 ? spi_get_hw(spi0) : spi_get_hw(spi1);
+    if (!gpio_get(pulCs)) strazRam.pulSpi = 2;        // CS w dole - przerwana ramka SPI, nie wchodzimy w nia
+    else if (h->sr & SPI_SSPSR_BSY_BITS) strazRam.pulSpi = 3;
+    else {
+      while (h->sr & SPI_SSPSR_RNE_BITS) (void)h->dr;
+      static const uint16_t A51[12] = { 0x0080, 0x0015, 0x0016, 0x0020, 0x0021, 0x003C, 0x0402, 0x0403, 0x042C, 0x0426, 0x0427, 0x0000 };
+      static const uint16_t A55[12] = { 0x0039, 0x0015, 0x0016, 0x0017, 0x0018, 0x002E, 0x0002, 0x0003, 0x002C, 0x0026, 0x0027, 0x0000 };
+      static const uint8_t  B55[12] = { 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0 };
+      for (int i = 0; i < 12; i++) strazRam.pulW[i] = pulRd(h, pulMod == 1 ? A51[i] : A55[i], pulMod == 1 ? 0 : B55[i]);
+      strazRam.pulSpi = 1;
+    }
+  }
+  strazRam.pulSpi |= (uint32_t)(pulMod & 0xFF) << 8;  // modul (0 W5500, 1 W5100S) - po restarcie bez zaleznosci od ustawien
+  strazRam.pulMagic = PUL_MAGIC;
+  pulapkaIrq21();                                     // debugger: tu zatrzymanie (rdzen 0 w przerwaniu straznika)
+}
 extern "C" __attribute__((used)) void __not_in_flash_func(strazZapis)(const uint32_t* ramka) {
   const uint32_t rdz = get_core_num();                // od 0.93: ten sam kod dla obu rdzeni (kazdy ma swoj alarm)
   int a = rdz ? strazAlarm1 : strazAlarm;
@@ -7683,6 +7958,9 @@ extern "C" __attribute__((used)) void __not_in_flash_func(strazZapis)(const uint
         for (uint p = 0; p < 8; p++) if (s & (0xFu << (4 * p))) { uint g = r * 8 + p; if (g < 32) lo |= 1u << g; else hi |= 1u << (g - 32); } }
       strazRam.gpioLo = lo; strazRam.gpioHi = hi;
     }
+    static uint32_t pul22 = 0;                        // od 1.00.a: kolejne probki w przerwaniu pinow
+    if (k == 22) { if (++pul22 >= 100 && strazRam.pulMagic != PUL_MAGIC) pulapkaZapisz(ramka); }
+    else pul22 = 0;
   } else {
     uint32_t i = strazRam.i1; strazRam.r1[i & (STRAZ_N - 1)] = v; strazRam.i1 = i + 1; strazRam.lr1 = ramka[5];
     volatile async_context_threadsafe_background_t* c = lwipCtx;   // od 0.97.n
@@ -7812,6 +8090,29 @@ void hfPokaz() {
   String sp;
   for (int i = 0; i < 24; i++) { uint32_t a = h.hfStos[i]; if ((a & 1) && a >= 0x10000000u && a < 0x10400000u) sp += " " + hex8(a); }
   if (sp.length()) logf("[PICO] HardFault - stos (adresy powrotu, od wierzchu):%s\n", sp.c_str());
+}
+// Od 1.00.a: pulapka IRQ 21 - wpis w zdarzeniach po restarcie (stan zapisany przez straznika przed watchdogiem)
+void pulPokaz() {
+  const StrazRam& h = strazKopia;
+  static const char* const TRYB[4] = { "poziom niski", "poziom wysoki", "zbocze opadajace", "zbocze narastajace" };
+  auto bity = [](uint32_t v) -> String { String t; for (int b = 0; b < 4; b++) if (v & (1u << b)) { if (t.length()) t += "+"; t += TRYB[b]; } return t.length() ? t : String("brak"); };
+  logf("[PICO] PULAPKA IRQ 21: ok. %lu s po starcie rdzen 0 przez 1 s bez przerwy w przerwaniu pinow (IO_IRQ_BANK0); PC 0x%08lX, LR 0x%08lX - funkcja: narzedzia/adres.py\n",
+       (unsigned long)h.pulT, (unsigned long)(h.pulPc & ~0x0FC00000u), (unsigned long)h.pulLr);
+  String g; for (int i = 0; i < 32; i++) if (h.pulGpioLo & (1u << i)) g += " GP" + String(i);
+  if (h.pulPin & 0x10000u)
+    logf("[PICO] PULAPKA IRQ 21: pin INT GP%lu = %s; przerwanie wlaczone: %s; zgloszone: %s; surowe: %s; piny zglaszajace:%s\n",
+         (unsigned long)((h.pulPin >> 8) & 0xFF), (h.pulPin & 1) ? "wysoki" : "NISKI", bity(h.pulInte).c_str(), bity(h.pulInts).c_str(), bity(h.pulIntr).c_str(),
+         g.length() ? g.c_str() : " brak");
+  logf("[PICO] PULAPKA IRQ 21: lwIP w uzyciu %lu, IRQ do wlaczenia %lu\n", (unsigned long)(h.pulLwip & 0xFF), (unsigned long)((h.pulLwip >> 8) & 1));
+  const uint8_t* w = h.pulW;
+  uint32_t st = h.pulSpi & 0xFF, mod = (h.pulSpi >> 8) & 0xFF;
+  if (st != 1) { logf("[PICO] PULAPKA IRQ 21: rejestry modulu nieodczytane (%s)\n", st == 2 ? "przerwana ramka SPI - CS w dole" : st == 3 ? "SPI zajete" : "brak modulu"); return; }
+  if (mod == 1)
+    logf("[PICO] PULAPKA IRQ 21: W5100S VERR 0x%02X, IR 0x%02X, IMR 0x%02X, IR2 0x%02X, IMR2 0x%02X, PHYSR0 0x%02X; gniazdo 0: IR 0x%02X, SR 0x%02X, IMR 0x%02X, RX %u B\n",
+         w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], (unsigned)((w[9] << 8) | w[10]));
+  else
+    logf("[PICO] PULAPKA IRQ 21: W5500 VERSIONR 0x%02X, IR 0x%02X, IMR 0x%02X, SIR 0x%02X, SIMR 0x%02X, PHYCFGR 0x%02X; gniazdo 0: IR 0x%02X, SR 0x%02X, IMR 0x%02X, RX %u B\n",
+         w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], (unsigned)((w[9] << 8) | w[10]));
 }
 // ---- Od 0.93: straznik rdzenia 1 - ten sam mechanizm, osobny alarm (wlaczany z loop1, gdy rdzen 0 zabral stare probki) ----
 // Od 0.97.n: kontekst lwIP Ethernetu (biblioteka LwipEthernet). Straznik rdzenia 1 (co 10 ms, w RAM) sprawdza, czy rdzen 1
@@ -8099,7 +8400,7 @@ void zasobyService() {                                  // rdzen 0, co 5 s
         zasOstrzez(1, "mozliwy wyciek pamieci - wolny RAM spada od 6 h: " + String(zasProbki[0] / 1024) + " -> " + String(zasProbki[6] / 1024) + " KB");
     }
   }
-  if (now - t3h >= 3 * 3600000UL) { t3h = now; logf("[ZASOBY] %s\n", zasobyTxt().c_str() + 5); }   // slad w zdarzeniach co 3 h
+  if (now - t3h >= 3 * 3600000UL) { t3h = now; logf("[ZASOBY] %s%s\n", zasobyTxt().c_str() + 5, ethFlagiTxt().c_str()); }   // slad w zdarzeniach co 3 h (od 1.00.c + flagi Ethernetu)
 }
 // ---- Wezly w AP Pico (od 0.55): wezly Meshtastic po Wi-Fi w AP Pico, internet Pico przez Ethernet. Bez NAT (lwIP bez routingu):
 // przekazywane sa tylko wybrane uslugi. Wykrywanie (MAC z ukladu Wi-Fi, IP z tablicy ARP, wezel = odpowiada na 4403),
@@ -8110,7 +8411,7 @@ static ApFwd apF[4]; static int apFn = 0;
 static ApMq apM[3]; static WiFiServer apMqSrv(1883); static bool apMqOn = false;
 static WiFiUDP apNtpU, apMcU; static bool apNtpOn = false, apMcOn = false; static uint32_t apMcLic = 0, apMqLic = 0;
 static bool apAktywne() { return netWifi() && wifiState != 1 && !staActive; }   // Pico ma swoj AP (Wi-Fi w trybie AP)
-static String macTxt(const uint8_t* m) { char b[18]; snprintf(b, sizeof(b), "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]); return b; }
+static String macApText(const uint8_t* m) { char b[18]; snprintf(b, sizeof(b), "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]); return b; }
 static bool macZ(const String& t, uint8_t* m) {
   unsigned v[6]; if (sscanf(t.c_str(), "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6) return false;
   for (int i = 0; i < 6; i++) m[i] = v[i]; return true;
@@ -8127,7 +8428,7 @@ static void apWczytajPrzyp() {                        // cfg.apWez: "mac=port,ma
   }
 }
 static void apZapiszPrzyp() {
-  String t; for (int i = 0; i < apFn; i++) t += (i ? "," : "") + macTxt(apF[i].mac) + "=" + String(apF[i].port);
+  String t; for (int i = 0; i < apFn; i++) t += (i ? "," : "") + macApText(apF[i].mac) + "=" + String(apF[i].port);
   cfg.apWez = t; saveSettings();
 }
 static ApWez* apZnajdz(const uint8_t* m) { for (int i = 0; i < apLn; i++) if (!memcmp(apL[i].mac, m, 6)) return &apL[i]; return nullptr; }
@@ -8163,7 +8464,7 @@ static void apSkan() {                                // lista urzadzen w AP: MA
     if (w.wezel != -1 || !w.ip.isSet() || millis() - w.pierw < 20000) continue;
     WiFiClient c; c.setTimeout(1500);
     w.wezel = c.connect(w.ip, 4403) ? 1 : 0; c.stop();
-    logf("[AP] %s %s: %s\n", macTxt(w.mac).c_str(), w.ip.toString().c_str(), w.wezel ? "wezel Meshtastic (port 4403) - mozna przypisac port na stronie" : "nie odpowiada na 4403 (nie wezel; sprawdzi ponownie po ponownym podlaczeniu)");
+    logf("[AP] %s %s: %s\n", macApText(w.mac).c_str(), w.ip.toString().c_str(), w.wezel ? "wezel Meshtastic (port 4403) - mozna przypisac port na stronie" : "nie odpowiada na 4403 (nie wezel; sprawdzi ponownie po ponownym podlaczeniu)");
     break;                                           // jedna proba na przebieg
   }
 }
@@ -8311,10 +8612,10 @@ void handleApWez() {
   if (server.method() == HTTP_GET) {
     String j = "["; bool p = false;
     for (int i = 0; i < apFn; i++) { ApWez* w = apZnajdz(apF[i].mac); bool wid = w && millis() - w->widz < 60000;
-      j += String(p ? "," : "") + "{\"mac\":\"" + macTxt(apF[i].mac) + "\",\"port\":" + apF[i].port + ",\"ip\":\"" + (wid && w->ip.isSet() ? w->ip.toString() : "") +
+      j += String(p ? "," : "") + "{\"mac\":\"" + macApText(apF[i].mac) + "\",\"port\":" + apF[i].port + ",\"ip\":\"" + (wid && w->ip.isSet() ? w->ip.toString() : "") +
            "\",\"w\":" + (wid ? 1 : 0) + ",\"on\":\"" + (apF[i].doMs ? brTxtCzas((apF[i].doMs - millis()) / 1000) : String("")) + "\",\"m\":1}"; p = true; }
     for (int i = 0; i < apLn; i++) { if (apPrzyp(apL[i].mac) || apL[i].wezel != 1 || millis() - apL[i].widz > 60000) continue;
-      j += String(p ? "," : "") + "{\"mac\":\"" + macTxt(apL[i].mac) + "\",\"port\":0,\"ip\":\"" + apL[i].ip.toString() + "\",\"w\":1,\"on\":\"\",\"m\":1}"; p = true; }
+      j += String(p ? "," : "") + "{\"mac\":\"" + macApText(apL[i].mac) + "\",\"port\":0,\"ip\":\"" + apL[i].ip.toString() + "\",\"w\":1,\"on\":\"\",\"m\":1}"; p = true; }
     server.send(200, "application/json", j + "]"); return;
   }
   uint8_t m[6]; if (!macZ(server.arg("mac"), m)) { server.send(400, "text/plain", "Zly adres MAC"); return; }
@@ -8324,15 +8625,15 @@ void handleApWez() {
     if (apFn >= 4) { server.send(400, "text/plain", "Za duzo przypisanych wezlow (max 4)"); return; }
     uint16_t port = 4404; for (bool zaj = true; zaj; ) { zaj = false; for (int i = 0; i < apFn; i++) if (apF[i].port == port) { zaj = true; port++; } }
     ApFwd& n = apF[apFn++]; memcpy(n.mac, m, 6); n.port = port; n.doMs = 0; n.srv = nullptr; n.akt = false;
-    apZapiszPrzyp(); logf("[AUDYT] %s %s PRZYPISANO WEZEL %s -> port %u\n", klientIp().c_str(), audKto.c_str(), macTxt(m).c_str(), port);
-    server.send(200, "text/plain", "Wezel " + macTxt(m) + " przypisany do portu " + String(port)); return;
+    apZapiszPrzyp(); logf("[AUDYT] %s %s PRZYPISANO WEZEL %s -> port %u\n", klientIp().c_str(), audKto.c_str(), macApText(m).c_str(), port);
+    server.send(200, "text/plain", "Wezel " + macApText(m) + " przypisany do portu " + String(port)); return;
   }
   if (!f) { server.send(400, "text/plain", "Wezel nie jest przypisany"); return; }
   if (ak == "usun") {
     uint16_t port = f->port; if (f->srv) { f->srv->stop(); delete f->srv; } f->a.stop(); f->b.stop();
     for (auto& q : apM) if (q.akt && q.kto == "wezel " + String(port)) { q.a.stop(); q.b->stop(); q.akt = false; }   // MQTT tego wezla tez
     *f = apF[--apFn]; apZapiszPrzyp();
-    logf("[AUDYT] %s %s USUNIETO PRZYPISANIE %s (port %u)\n", klientIp().c_str(), audKto.c_str(), macTxt(m).c_str(), port);
+    logf("[AUDYT] %s %s USUNIETO PRZYPISANIE %s (port %u)\n", klientIp().c_str(), audKto.c_str(), macApText(m).c_str(), port);
     server.send(200, "text/plain", "Przypisanie usuniete, port " + String(port) + " wolny"); return;
   }
   if (ak == "czas") {
@@ -8603,6 +8904,7 @@ void loop1() {
   if (resetNodeAfterUpdate && heltecMounted && !seq && fwState != 1 && millis() > 8000) {
     resetNodeAfterUpdate = false;
     logText("[PICO] Po aktualizacji Pico: reset wezla (RTS), zeby wystartowal od nowa z logami\n");
+    rstPlanMs = millis() | 1;                          // od 1.00.d: powod maila "zlecony przez Pico"
     resetNodeFull();
     nodeRstUsun = true;                                // plik usuwany po starcie wezla (zapis na flash wstrzymuje odbior USB)
   }

@@ -4,7 +4,7 @@
 Uzycie:  py adres.py <zdarzenia_pico.txt> <pico2w_flasher_meshtastic.ino.elf>
          py adres.py <program.elf> 0x20000FC0 0x10012345 ...      (same adresy)
 
-Szuka w pliku zdarzen wpisow "Straznik rdzenia ..." / "HardFault" (i innych z adresami 0x........),
+Szuka w pliku zdarzen wpisow "Straznik rdzenia ..." / "HardFault" / "PULAPKA IRQ 21" (z adresami 0x........),
 a kazdy adres zamienia na funkcje i linie zrodla. Plik .elf musi byc z TEJ SAMEJ kompilacji, ktora dzialala
 na Pico (kopia: D:\\fw-pico2w\\v<wersja>_<data>\\build\\) - skrypt porownuje wersje z .elf z wersja w zdarzeniach.
 
@@ -146,7 +146,7 @@ def main():
         if w.startswith("===== ZDARZENIA PICO"):
             sekcja = w
             continue
-        if ("Straznik" in w or "HardFault" in w or "probk" in w) and HEX.search(w):
+        if ("Straznik" in w or "HardFault" in w or "probk" in w or "PULAPKA" in w) and HEX.search(w):   # od 1.00.a: pulapka IRQ 21
             wpisy.append((sekcja, w))
     if not wpisy:
         print("Brak wpisow straznika z adresami w %s." % zd)

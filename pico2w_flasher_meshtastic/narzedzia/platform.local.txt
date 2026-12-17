@@ -1,0 +1,22 @@
+# platform.local.txt - hooki kompilacji Pico2W flasher (rpc)
+# Miejsce dzialajace: %LOCALAPPDATA%\Arduino15\packages\rp2040\hardware\rp2040\6.3.2\platform.local.txt
+#   (obok platform.txt rdzenia rp2040; numer wersji w sciezce = wersja rdzenia)
+# Kopia: folder szkicu pico2w_flasher_meshtastic\platform.local.txt
+# Po aktualizacji rdzenia rp2040 (nowy folder wersji) skopiowac ten plik do nowego folderu, inaczej hooki przestana dzialac.
+# Po zmianie pliku zamknac i otworzyc Arduino IDE.
+# Komentarze tylko w osobnych liniach (# na poczatku) - tekst za poleceniem trafilby do skryptu jako argument.
+
+# Drzewo wywolan przed kompilacja -> analiza\DRZEWO.md i analiza\drzewo.html (folder tworzony sam)
+recipe.hooks.sketch.prebuild.1.pattern=python "{build.source.path}/narzedzia/zrob_drzewo.py" "{build.source.path}/pico2w_flasher_meshtastic.ino" "{build.source.path}/analiza/DRZEWO.md"
+
+# Kopia szkicu (z narzedzia\) i binarek po kompilacji -> D:\fw-pico2w\v<wersja>_<data> (0 = trzymaj wszystkie kopie)
+recipe.hooks.objcopy.postobjcopy.1.pattern=python "{build.source.path}/narzedzia/kopia_build.py" "{build.path}" "{build.project_name}" "{build.source.path}" "D:\fw-pico2w" 0
+
+# Sciezki w programie i .elf bez nazwy uzytkownika (rdzen rp2040, szkic, katalog kompilacji)
+compiler.c.extra_flags=-ffile-prefix-map={runtime.platform.path}=rp2040 -ffile-prefix-map={build.source.path}=szkic -ffile-prefix-map={build.path}=build
+compiler.cpp.extra_flags=-ffile-prefix-map={runtime.platform.path}=rp2040 -ffile-prefix-map={build.source.path}=szkic -ffile-prefix-map={build.path}=build
+
+# Od 0.97.q: blokada LittleFS dla dwoch rdzeni (jak w rdzeniu 6.5.0) - linker podmienia wywolania lfs_* na opakowania
+# z programu (__wrap_lfs_...). WYMAGANE od 0.97.q: bez tej linii kompilacja konczy sie bledem
+# "undefined reference to __real_lfs_..." (celowo - program bez blokady sie nie zbuduje).
+compiler.c.elf.extra_flags=-Wl,--wrap=lfs_mount -Wl,--wrap=lfs_unmount -Wl,--wrap=lfs_format -Wl,--wrap=lfs_remove -Wl,--wrap=lfs_rename -Wl,--wrap=lfs_stat -Wl,--wrap=lfs_getattr -Wl,--wrap=lfs_setattr -Wl,--wrap=lfs_mkdir -Wl,--wrap=lfs_fs_size -Wl,--wrap=lfs_file_open -Wl,--wrap=lfs_file_opencfg -Wl,--wrap=lfs_file_close -Wl,--wrap=lfs_file_sync -Wl,--wrap=lfs_file_read -Wl,--wrap=lfs_file_write -Wl,--wrap=lfs_file_seek -Wl,--wrap=lfs_file_truncate -Wl,--wrap=lfs_file_tell -Wl,--wrap=lfs_file_size -Wl,--wrap=lfs_dir_open -Wl,--wrap=lfs_dir_close -Wl,--wrap=lfs_dir_read -Wl,--wrap=lfs_dir_rewind

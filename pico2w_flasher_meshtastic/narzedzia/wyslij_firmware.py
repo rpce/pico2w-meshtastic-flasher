@@ -193,7 +193,9 @@ def _pico_zajete(fn, ponawiaj_brak):
             return r
     return w
 
+_get_bez_ponawiania = None      # od 1.00.i: zwykle requests.get - do czekania na restart Pico (wlasny limit czasu)
 if requests is not None:
+    _get_bez_ponawiania = requests.get
     requests.get = _pico_zajete(requests.get, True)
     requests.post = _pico_zajete(requests.post, False)
 
@@ -484,12 +486,16 @@ def ustal_token(a):
         a.token = sesja_dla(a.ip) or zapytaj_token(a.ip)
 
 
-def aktualizuj_skrypt(ip, token, wersja_pico, uruchom=True, zmieniony=False):
+def aktualizuj_skrypt(ip, token, wersja_pico, uruchom=True, zmieniony=False, poprawka=""):
     """Skrypt w innej wersji niz Pico: pobiera z Pico skrypt w jego wersji (w gore lub w dol),
     zapisuje kopie obecnego jako wyslij_firmware_<wersja>.py.bak, podmienia plik i uruchamia sie ponownie
     z tymi samymi parametrami. Przy bledzie nic nie zmienia i wraca."""
     import re, subprocess
-    if zmieniony:
+    cel = f"{wersja_pico} popr. {poprawka}" if poprawka else wersja_pico
+    if zmieniony and poprawka:                          # od 1.00.i: ta sama wersja, inna litera poprawki - zwykla wymiana
+        print(f"Pico {wersja_pico} popr. {poprawka} ma inny skrypt niz ten (inna poprawka tej samej wersji) - pobieram skrypt z Pico...")
+        zmieniony = False
+    elif zmieniony:
         print(f"Ten skrypt {WERSJA} rozni sie od skryptu wbudowanego w Pico {wersja_pico} (zmieniony albo uszkodzony) - pobieram oryginal z Pico...")
     else:
         print(f"Pico ma wersje {wersja_pico}, skrypt {WERSJA} - pobieram z Pico skrypt {wersja_pico}...")
@@ -512,9 +518,9 @@ def aktualizuj_skrypt(ip, token, wersja_pico, uruchom=True, zmieniony=False):
     except Exception as e:
         print(f"[UWAGA] Automatyczna aktualizacja skryptu nie wyszla ({e})"); return
     if not uruchom:
-        print(f"Skrypt zaktualizowany {WERSJA} -> {wersja_pico} (poprzedni zapisany jako {os.path.basename(kopia)}).")
+        print(f"Skrypt zaktualizowany {WERSJA} -> {cel} (poprzedni zapisany jako {os.path.basename(kopia)}).")
         return
-    print(f"Skrypt zaktualizowany {WERSJA} -> {wersja_pico} (poprzedni zapisany jako {os.path.basename(kopia)}). Uruchamiam ponownie...\n")
+    print(f"Skrypt zaktualizowany {WERSJA} -> {cel} (poprzedni zapisany jako {os.path.basename(kopia)}). Uruchamiam ponownie...\n")
     sys.stdout.flush()
     sys.exit(subprocess.call([sys.executable, sciezka] + sys.argv[1:]))
 
@@ -550,7 +556,8 @@ def sprawdz_wersje_pico(ip, token, _proba=0):
         with open(os.path.abspath(__file__), "rb") as f:
             moja = hashlib.sha256(f.read().replace(b"\r\n", b"\n")).hexdigest()[:16]
         if moja != ms.group(1):
-            aktualizuj_skrypt(ip, token, m.group(1), zmieniony=True)   # wraca tylko, gdy sie nie udalo
+            mp = re.search(r"wersja Pico [^\s|]+ popr\. (\w+)", r.text)   # od 1.00.i: litera poprawki Pico
+            aktualizuj_skrypt(ip, token, m.group(1), zmieniony=True, poprawka=mp.group(1) if mp else "")   # wraca tylko, gdy sie nie udalo
             print(f"[UWAGA] Skrypt rozni sie od wbudowanego w Pico (suma {moja}, w Pico {ms.group(1)}) - kontynuuje, ale\n"
                   f"        lepiej pobrac oryginal ze strony Pico (Pobierz skrypt).")
     print(f"Pico wersja {m.group(1)} - zgodna ze skryptem.")
@@ -1349,16 +1356,21 @@ def aktualizuj_pico(a):
     print("UWAGA: pakiet ESP32-S3 zapisany na Pico zostanie usuniety, LittleFS sformatowany (ustawienia zostaja).")
     crc = zlib.crc32(obraz) & 0xFFFFFFFF
     wyslij_kawalkami(baza, a.token, obraz, crc, [("program Pico", 0, len(obraz))], cel="pico")
-    print("Pico wgrywa nowy program i restartuje sie - czekam...")
+    print("Pico wgrywa nowy program i restartuje sie - czekam (najwyzej ok. 90 s)...")
+    # od 1.00.i: zapytania bez ponawiania z _pico_zajete (tam kazde czekalo do 2 min - razem nawet godzina);
+    # tu jeden wspolny limit: 25 s na wgranie + 65 s na start Pico i siec (DHCP, ew. Spanning Tree na switchu)
+    get = _get_bez_ponawiania or requests.get
     time.sleep(25)
-    for _ in range(30):
+    koniec = time.time() + 65
+    tPisz = time.time()
+    while time.time() < koniec:
         try:
-            h = requests.get(f"{baza}/hello", headers={"Connection": "close"}, timeout=5)   # wersja bez logowania
+            h = get(f"{baza}/hello", headers={"Connection": "close"}, timeout=5)   # wersja bez logowania
             m = re.search(r"wer=([^\s]+)", h.text) if h.status_code == 200 else None
             if m:
                 sprawdz_kompilacje(a, baza, bld, m.group(1))
                 return
-            r = requests.get(f"{baza}/status", headers={"X-Auth-Token": a.token}, timeout=5)
+            r = requests.get(f"{baza}/status", headers={"X-Auth-Token": a.token}, timeout=5)   # Pico juz odpowiada - tu wolno ponawiac (503 zajete)
             if r.status_code == 401:                       # po restarcie Pico sesje przepadaja
                 zaloguj_ponownie(a, "Pico zrestartowalo sie - zaloguj sie ponownie:")
                 r = requests.get(f"{baza}/status", headers={"X-Auth-Token": a.token}, timeout=5)
@@ -1367,14 +1379,36 @@ def aktualizuj_pico(a):
             sprawdz_kompilacje(a, baza, bld, m.group(1) if m else "?", st)
             return
         except requests.exceptions.RequestException:
+            if time.time() - tPisz >= 15:
+                tPisz = time.time()
+                print(f"  Pico ({a.ip}) jeszcze nie odpowiada - czekam (zostalo ok. {max(0, int(koniec - time.time()))} s)")
             time.sleep(3)
-    blad("Pico nie odpowiada po aktualizacji. Sprawdz, czy jestes w jego sieci Wi-Fi (po restarcie moglo sie przelaczyc).")
+    blad(f"Pico nie odpowiada pod adresem {a.ip} po aktualizacji (czekalem ok. 90 s).\n"
+         "        Aktualizacja zostala zweryfikowana przed restartem, wiec najpewniej Pico dziala, ale pod innym adresem:\n"
+         "        - adres z DHCP mogl sie zmienic - sprawdz dzierzawy w routerze albo uzyj --ip <nazwa Pico>.local,\n"
+         "        - Ethernet mogl nie wstac - Pico wlacza wtedy po 60 s Wi-Fi zapasowe (inny adres; odpowiedz LoRa podaje IP),\n"
+         "        - Pico w trybie AP: polacz komputer z jego Wi-Fi.\n"
+         "        Wersje i kompilacje sprawdzisz potem na stronie Pico albo: wyslij_firmware.py --ip <adres>")
 
 
 def sprawdz_kompilacje(a, baza, bld, wer, st=None):
     _sprawdz_kompilacje(a, baza, bld, wer, st)
     if wer not in ("?", WERSJA):                        # nowe Pico w innej wersji - skrypt dopasowuje sie od razu
         aktualizuj_skrypt(baza.split("://", 1)[-1], a.token, wer, uruchom=False)
+    elif wer == WERSJA:                                 # od 1.00.i: ta sama wersja, ale nowa poprawka moze miec inny skrypt
+        try:
+            if st is None:
+                st = requests.get(f"{baza}/status", headers={"X-Auth-Token": a.token}, timeout=5).text
+            ms = re.search(r"\| skrypt ([0-9a-f]{16})", st)
+            if ms:
+                with open(os.path.abspath(__file__), "rb") as f:
+                    moja = hashlib.sha256(f.read().replace(b"\r\n", b"\n")).hexdigest()[:16]
+                if moja != ms.group(1):
+                    mp = re.search(r"wersja Pico [^\s|]+ popr\. (\w+)", st)
+                    aktualizuj_skrypt(baza.split("://", 1)[-1], a.token, wer, uruchom=False, zmieniony=True,
+                                      poprawka=mp.group(1) if mp else "")
+        except requests.exceptions.RequestException:
+            pass
 
 
 def _sprawdz_kompilacje(a, baza, bld, wer, st=None):

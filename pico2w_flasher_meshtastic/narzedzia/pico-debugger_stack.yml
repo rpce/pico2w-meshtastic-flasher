@@ -1,0 +1,239 @@
+# Pico debugger (RP2350) - Debian + OpenOCD od Raspberry Pi (gotowy, bez kompilacji)
+# Obsluga bez zmian: plik start/start.txt w folderze = praca, usuniecie = stop,
+# najnowszy *.elf z folderu, pulapka.gdb / pulapka.gdb.txt, raporty <elf>_<data>.log
+services:
+  pico-debugger:
+    image: debian:bookworm-slim
+    container_name: pico-debugger
+    restart: unless-stopped
+    privileged: true
+    environment:
+      - TZ=Europe/Warsaw
+      - ARCH=x86_64                  # NAS na ARM: aarch64
+      - TOOLS_VER=v2.3.1-0           # wydanie raspberrypi/pico-sdk-tools
+      - ADAPTER_KHZ=1000             # SWD wolniej = odporniej na zaklocenia (14.12: przy 5000 falszywe zatrzymania)
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+      - /sys:/sys:ro
+      - /volume1/docker/pico-debug/logi:/logs
+      - /volume1/Docker/pico-debug/apt-cache:/var/cache/apt/archives
+      - /volume1/Docker/pico-debug/apt-lists:/var/lib/apt/lists
+      - /volume1/Docker/pico-debug/openocd-rpi:/opt/openocd-rpi
+    entrypoint: /bin/sh -c
+    command:
+      - |
+        umask 000
+        mkdir -p /logs
+        chmod 777 /logs 2>/dev/null
+        rotuj_logi() {
+          for F in /logs/debugger_status.log /logs/openocd.log; do
+            if [ -f "$$F" ] && [ $$(wc -c < "$$F") -gt 10485760 ]; then
+              for I in 9 8 7 6 5 4 3 2 1; do
+                [ -f "$$F.$$I.zip" ] && mv -f "$$F.$$I.zip" "$$F.$$((I + 1)).zip"
+              done
+              mv -f "$$F" "$$F.1"
+              zip -q -j "$$F.1.zip" "$$F.1" && rm -f "$$F.1"
+            fi
+          done
+        }
+        log() {
+          rotuj_logi
+          MSG="[$$(date '+%Y-%m-%d %H:%M:%S')] $$1"
+          echo "$$MSG"
+          echo "$$MSG" >> /logs/debugger_status.log
+        }
+        log "Kontener uruchomiony."
+
+        PAKIETY="ca-certificates curl zip tzdata usbutils gdb-multiarch libusb-1.0-0 libhidapi-hidraw0 libhidapi-libusb0 libftdi1-2"
+        rm -f /etc/apt/apt.conf.d/docker-clean
+        export DEBIAN_FRONTEND=noninteractive
+        mkdir -p /var/lib/apt/lists/partial /var/cache/apt/archives/partial
+        # przerwana instalacja (restart w trakcie) blokuje apt - dokoncz ja
+        dpkg --configure -a >> /logs/apt.log 2>&1
+        apt-get install -y -qq -f >> /logs/apt.log 2>&1
+
+        # 1. Instalacja offline z cache na NAS (pakiety + listy pakietow)
+        if ls /var/cache/apt/archives/*.deb >/dev/null 2>&1; then
+          log "Instaluje pakiety z lokalnego cache na NAS..."
+          apt-get install -y -qq --no-install-recommends --no-download $$PAKIETY >> /logs/apt.log 2>&1
+        fi
+
+        # 2. Pobierz z internetu tylko jesli brakuje ktoregos pakietu z listy
+        while ! dpkg -s $$PAKIETY >/dev/null 2>&1; do
+          log "Pobieram pakiety do cache na NAS (wymagany internet)..."
+          if apt-get update -qq >> /logs/apt.log 2>&1 && apt-get install -y -qq --no-install-recommends $$PAKIETY >> /logs/apt.log 2>&1; then
+            log "Pakiety pobrane i zapisane w apt-cache."
+            break
+          fi
+          log "Blad pobierania - ostatnie linie /logs/apt.log: $$(tail -n 3 /logs/apt.log | tr '\n' ' ')"
+          log "Ponawiam za 30 s..."
+          sleep 30
+        done
+
+        # 3. Aktualizacja pakietow, gdy jest internet (brak internetu nie blokuje pracy)
+        if curl -fsS -m 5 -o /dev/null https://deb.debian.org 2>/dev/null; then
+          log "Sprawdzam aktualizacje pakietow (HTTPS)..."
+          apt-get update -qq >> /logs/apt.log 2>&1 && apt-get install -y -qq --no-install-recommends $$PAKIETY >> /logs/apt.log 2>&1
+        else
+          log "Brak internetu - dzialam na lokalnym cache."
+        fi
+
+        # 4. OpenOCD Raspberry Pi (z RP2350) - pobierany raz na NAS, ponownie tylko po zmianie TOOLS_VER
+        O=/opt/openocd-rpi
+        while [ "$$(cat $$O/.wersja 2>/dev/null)" != "$$TOOLS_VER-$$ARCH" ] || [ -z "$$(find $$O -name rp2350.cfg 2>/dev/null | head -n 1)" ]; do
+          log "Pobieram OpenOCD $$TOOLS_VER ($$ARCH) na NAS..."
+          rm -rf $$O/* $$O/.wersja
+          if curl -fsSL -m 300 -o /tmp/o.tgz "https://github.com/raspberrypi/pico-sdk-tools/releases/download/$${TOOLS_VER}/openocd-0.12.0+dev-$${ARCH}-lin.tar.gz" && tar xzf /tmp/o.tgz -C $$O; then
+            rm -f /tmp/o.tgz
+            echo "$$TOOLS_VER-$$ARCH" > $$O/.wersja
+            log "OpenOCD zapisany na NAS."
+            break
+          fi
+          log "Blad pobierania OpenOCD - ponawiam za 30 s..."
+          sleep 30
+        done
+        OCD=$$(find $$O -type f -name openocd | head -n 1)
+        chmod +x "$$OCD"
+        OCD_S=$$(dirname "$$(find $$O -name rp2350.cfg | head -n 1)")/..
+        if ldd "$$OCD" | grep -q "not found"; then
+          log "BLAD: OpenOCD nie ma bibliotek: $$(ldd "$$OCD" | grep 'not found' | tr '\n' ' ')"
+          sleep 3600
+          exit 1
+        fi
+        log "$$("$$OCD" --version 2>&1 | head -n 1) gotowy."
+
+        # Debug Probe: VID i PID sprawdzane razem dla kazdego urzadzenia
+        jest_sonda() {
+          for D in /sys/bus/usb/devices/*; do
+            [ "$$(cat "$$D/idVendor" 2>/dev/null)" = "2e8a" ] && [ "$$(cat "$$D/idProduct" 2>/dev/null)" = "000c" ] && return 0
+          done
+          return 1
+        }
+
+        STAN=""
+        while true; do
+          # 1. Brak pliku start / start.txt -> nie sprawdzamy nawet USB
+          if [ ! -f /logs/start ] && [ ! -f /logs/start.txt ]; then
+            if [ "$$STAN" != "STOP" ]; then
+              log "Brak pliku 'start' - debugger wstrzymany."
+              STAN="STOP"
+            fi
+            sleep 5
+            continue
+          fi
+
+          # 2. Jest START -> sprawdzamy, czy Debug Probe siedzi w USB
+          if ! jest_sonda; then
+            if [ "$$STAN" != "BRAK_USB" ]; then
+              log "Plik START aktywny, ale brak Debug Probe (2e8a:000c) w USB - czekam..."
+              STAN="BRAK_USB"
+            fi
+            sleep 5
+            continue
+          fi
+
+          # 3. START + USB OK -> uruchamiamy sesje debugowania
+          STAN="PRACA"
+          log "Start analizy: uruchamiam OpenOCD i GDB..."
+          # gdb memory_map/flash_program disable: bez sprawdzania flasha przy podlaczeniu GDB - OpenOCD uruchamia wtedy
+          # funkcje ROM na dzialajacym Pico (po tym HardFault w programie i zawieszenie - test 14.12)
+          "$$OCD" -s "$$OCD_S" -f interface/cmsis-dap.cfg -f target/rp2350.cfg -c "adapter speed $${ADAPTER_KHZ}" \
+            -c "gdb memory_map disable" -c "gdb flash_program disable" >> /logs/openocd.log 2>&1 &
+          OCD_PID=$$!
+          sleep 2
+
+          ELF_FILE=$$(ls -t /logs/*.elf 2>/dev/null | head -n 1)
+          if [ -n "$$ELF_FILE" ]; then
+            ELF_BASE=$$(basename "$$ELF_FILE" .elf)
+          else
+            ELF_BASE="brak_elf"
+          fi
+
+          TS=$$(date +%Y-%m-%d_%H-%M-%S)
+          RAPORT="/logs/$${ELF_BASE}_$${TS}.log"
+
+          cat << EOF > /tmp/sesja.gdb
+        set pagination off
+        set confirm off
+        set logging file $$RAPORT
+        set logging enabled on
+        target extended-remote localhost:3333
+        EOF
+
+          CUSTOM_GDB=""
+          if [ -f /logs/pulapka.gdb ]; then
+            CUSTOM_GDB="/logs/pulapka.gdb"
+          elif [ -f /logs/pulapka.gdb.txt ]; then
+            CUSTOM_GDB="/logs/pulapka.gdb.txt"
+          fi
+
+          if [ -n "$$CUSTOM_GDB" ]; then
+            log "Uzywam wlasnego skryptu GDB: $$(basename "$$CUSTOM_GDB")"
+            tr -d '\r' < "$$CUSTOM_GDB" >> /tmp/sesja.gdb
+            printf '\necho \\n================ KONIEC SKRYPTU (%s) ================\\n\nquit\n' "$$TS" >> /tmp/sesja.gdb
+          else
+            log "Uzywam uniwersalnego skryptu GDB (wektory bledow RP2350 + panic/SIGTRAP)"
+            cat << 'EOF' >> /tmp/sesja.gdb
+        set $vtor = *(unsigned int*)0xE000ED08
+        set $hf = *(unsigned int*)($vtor + 12) & ~1
+        set $mm = *(unsigned int*)($vtor + 16) & ~1
+        set $bf = *(unsigned int*)($vtor + 20) & ~1
+        set $uf = *(unsigned int*)($vtor + 24) & ~1
+        hb *$hf
+        hb *$mm
+        hb *$bf
+        hb *$uf
+        continue
+        echo \n================ ZLAPANO AWARIE ================\n
+        info threads
+        thread apply all bt full
+        info registers
+        x/16wx $sp
+        quit
+        EOF
+          fi
+
+          if [ -n "$$ELF_FILE" ]; then
+            log "Uzywam symboli z $$(basename "$$ELF_FILE")"
+            gdb-multiarch -batch "$$ELF_FILE" -x /tmp/sesja.gdb >> /logs/debugger_status.log 2>&1 &
+          else
+            log "UWAGA: brak pliku *.elf w folderze - zrzut bedzie zawieral tylko surowe adresy hex."
+            gdb-multiarch -batch -x /tmp/sesja.gdb >> /logs/debugger_status.log 2>&1 &
+          fi
+          GDB_PID=$$!
+
+          while kill -0 $$GDB_PID 2>/dev/null; do
+            rotuj_logi
+            if [ ! -f /logs/start ] && [ ! -f /logs/start.txt ]; then
+              log "Usunieto plik 'start' - zamykam GDB i OpenOCD."
+              kill $$GDB_PID $$OCD_PID 2>/dev/null
+              wait $$GDB_PID $$OCD_PID 2>/dev/null
+              break
+            fi
+            sleep 2
+          done
+
+          kill $$OCD_PID 2>/dev/null
+          wait $$OCD_PID 2>/dev/null
+
+          if grep -q "ZLAPANO AWARIE" "$$RAPORT" 2>/dev/null; then
+            # Pico zostaje zatrzymane w pulapce (watchdog stoi, gdy debugger trzyma procesor) - restart przez sonde.
+            # Zapis pulapki w RAM .noinit przetrwa restart i trafi do zdarzen Pico.
+            # Prawdziwa awaria = zatrzymanie na pulapce ("hit Breakpoint"). Inne zatrzymanie (np. SIGTRAP po bledzie SWD)
+            # to falszywy alarm - raport zostaje z przedrostkiem falszywy_, Pico i tak restartowane (moglo zostac zatrzymane).
+            if grep -q "hit Breakpoint" "$$RAPORT"; then
+              log "ZAPISANO RAPORT AWARII: $$(basename "$$RAPORT") - restart Pico przez sonde, przerwa 60 s"
+            else
+              F="/logs/falszywy_$$(basename "$$RAPORT")"
+              mv -f "$$RAPORT" "$$F"
+              log "Zatrzymanie BEZ pulapki (zaklocenie SWD / OpenOCD?) - raport $$(basename "$$F"), restart Pico przez sonde"
+            fi
+            "$$OCD" -s "$$OCD_S" -f interface/cmsis-dap.cfg -f target/rp2350.cfg -c "adapter speed $${ADAPTER_KHZ}" \
+              -c "gdb memory_map disable" -c "init" -c "reset run" -c "shutdown" >> /logs/openocd.log 2>&1 \
+              && log "Pico zrestartowane przez sonde." || log "UWAGA: restart Pico przez sonde nieudany - wylacz i wlacz zasilanie Pico."
+            sleep 60
+          else
+            rm -f "$$RAPORT"
+          fi
+          sleep 3
+        done
