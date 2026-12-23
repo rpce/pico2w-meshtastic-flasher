@@ -3,6 +3,8 @@
 
 Uzycie:  py adres.py <zdarzenia_pico.txt> <pico2w_flasher_meshtastic.ino.elf>
          py adres.py <program.elf> 0x20000FC0 0x10012345 ...      (same adresy)
+Od 1.07: zamiast .elf mozna podac plik symboli z wydania: pico2w_flasher_<wersja>_symbole.txt
+         (nazwa funkcji + przesuniecie, bez numeru linii; wydanie nie zawiera juz .elf - sciezki z kompilacji).
 
 Szuka w pliku zdarzen wpisow "Straznik rdzenia ..." / "HardFault" / "PULAPKA IRQ 21" (z adresami 0x........),
 a kazdy adres zamienia na funkcje i linie zrodla. Plik .elf musi byc z TEJ SAMEJ kompilacji, ktora dzialala
@@ -48,8 +50,27 @@ def znajdz_addr2line():
     return kand[0] if kand else None
 
 
+def jest_txt(sciezka):
+    return sciezka.lower().endswith(".txt")
+
+
+def symbole_txt(sciezka):
+    """Od 1.07: plik <baza>_symbole.txt z wydania - wiersze "ADRES ROZMIAR nazwa" (hex)."""
+    wyn = []
+    for w in open(sciezka, encoding="ascii", errors="replace"):
+        if w.startswith("#"):
+            continue
+        cz = w.split(None, 2)
+        if len(cz) == 3:
+            wyn.append((int(cz[0], 16), int(cz[1], 16), cz[2].strip()))
+    wyn.sort()
+    return wyn
+
+
 def symbole_elf(sciezka):
     """Minimalny czytnik ELF32 little-endian: funkcje z .symtab -> [(adres, rozmiar, nazwa)]."""
+    if jest_txt(sciezka):
+        return symbole_txt(sciezka)
     d = open(sciezka, "rb").read()
     if d[:4] != b"\x7fELF" or d[4] != 1:
         raise ValueError("to nie jest plik ELF32")
@@ -86,7 +107,7 @@ def rozwiaz(elf, adresy):
     """{adres: 'funkcja (plik:linia)'}"""
     wynik = {}
     do = [a for a in adresy if obszar(a) in ("flash", "RAM", "ROM")]
-    a2l = znajdz_addr2line()
+    a2l = None if jest_txt(elf) else znajdz_addr2line()
     if a2l and do:
         try:
             out = subprocess.run([a2l, "-f", "-C", "-e", elf] + ["0x%08X" % a for a in do],
@@ -125,7 +146,7 @@ def main():
     if len(sys.argv) < 3:
         print(__doc__)
         sys.exit(1)
-    if sys.argv[1].lower().endswith(".elf"):                  # tryb: same adresy
+    if sys.argv[1].lower().endswith((".elf", "_symbole.txt")):   # tryb: same adresy
         elf = sys.argv[1]
         adr = [int(x, 16) & ~1 for x in sys.argv[2:]]
         r = rozwiaz(elf, adr)

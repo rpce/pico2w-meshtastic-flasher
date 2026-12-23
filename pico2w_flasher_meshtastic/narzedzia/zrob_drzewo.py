@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""zrob_drzewo 1.1 - drzewo wywolan i mapa zmiennych programu Pico (pico2w-meshtastic-flasher).
+"""zrob_drzewo 1.2 - drzewo wywolan i mapa zmiennych programu Pico (pico2w-meshtastic-flasher).
 Uzycie: python zrob_drzewo.py [plik.ino] [wynik.md] [wynik.html]
 Czyta .ino i zapisuje:
   - DRZEWO.md   - drzewo od setup/loop/setup1/loop1, slady watchdoga, zmienne globalne wg rdzeni (ostrzezenia)
   - drzewo.html - to samo do klikania w przegladarce (rozwijane drzewo, wyszukiwarka, zmienne), bez internetu
 Przyblizone (analiza tekstu, nie kompilator), ale wystarcza do orientacji. Nigdy nie blokuje kompilacji.
-Od 1.1: przypisanie funkcji i zmiennych do rdzeni, przerwania, callbacki TinyUSB, widok HTML."""
+Od 1.1: przypisanie funkcji i zmiennych do rdzeni, przerwania, callbacki TinyUSB, widok HTML.
+Od 1.2: makra #define (wywolania i zmienne w makrach liczone tam, gdzie makro uzyto), metody klas/struktur,
+static_assert i inicjalizatory poza funkcjami (np. xfOtworzPlik, xfMtxOk, verEq nie sa juz "nieuzywane"),
+zmienne czytane przez rdzen arduino-pico (core1_separate_stack)."""
 import re, sys, os, json, datetime
 
-WERSJA_SKRYPTU = "1.1"
+WERSJA_SKRYPTU = "1.2"
 src_path = sys.argv[1] if len(sys.argv) > 1 else "pico2w_flasher_meshtastic.ino"
 def sciezka_pokaz(p):
     """Sciezka do wypisania: katalog domowy jako %USERPROFILE% (bez nazwy uzytkownika), ukosniki jednolite."""
@@ -25,6 +28,7 @@ MAXG = 6  # glebokosc drzewa w DRZEWO.md
 KORZENIE = {0: ("setup", "loop"), 1: ("setup1", "loop1")}
 RDZEN_1_PREFIKSY = ("tuh_",)                       # callbacki TinyUSB: wolane z USBHost.task() na rdzeniu 1
 PRZERWANIA = {"strazIrq": 0, "strazZapis": 0, "isr_hardfault": 0, "hfZapis": 0}      # funkcja przerwania -> rdzen, ktory je obsluguje
+ZEWNETRZNE = {"core1_separate_stack": "czyta rdzen arduino-pico"}   # zmienne/funkcje uzywane przez biblioteke, nie przez .ino
 ZWIN = {"logf", "logText", "crumb", "crumb0", "fwSet", "queueLora", "readFileStr", "infoLine", "nowStr",
         "c0Strona", "logAppend", "put32", "pbVarint", "pbSkip"}   # drobne i czeste - w HTML zwiniete
 
@@ -117,6 +121,7 @@ for k, ch in enumerate(kod):
 glab[len(kod)] = d
 
 funkcje = {}   # nazwa -> (linia, cialo, poczatek, koniec)
+naglowek = {}  # nazwa -> poczatek naglowka (od 1.2)
 i = 0
 while True:
     m = DEF.search(kod, i)
@@ -136,20 +141,59 @@ while True:
     linia = kod.count("\n", 0, m.start()) + 1 + (1 if kod[m.start()] == "\n" else 0)
     if nazwa not in funkcje:
         funkcje[nazwa] = (linia, kod[start:j + 1], start, j + 1)
+        naglowek[nazwa] = m.start()
     i = j + 1
 
 nazwy = set(funkcje)
+
+# ---- od 1.2: makra #define - tokeny z tresci makra (rozwijane rekurencyjnie) ----
+makra = {}
+for m in re.finditer(r'^[ \t]*#[ \t]*define[ \t]+(\w+)(\([^)]*\))?((?:[^\n]*\\\n)*[^\n]*)', kod, re.M):
+    makra[m.group(1)] = set(re.findall(r'\b[A-Za-z_]\w*\b', m.group(3)))
+def rozwin(tok, glebia=0):
+    """zbior tokenow + tokeny z makr uzytych w tym zbiorze"""
+    wyn, nowe = set(tok), [t for t in tok if t in makra]
+    while nowe and glebia < 8:
+        glebia += 1; kolejne = []
+        for mk in nowe:
+            for t in makra[mk]:
+                if t not in wyn:
+                    wyn.add(t)
+                    if t in makra: kolejne.append(t)
+        nowe = kolejne
+    return wyn
+
+# ---- od 1.2: kod poza cialami funkcji, ktory moze wolac funkcje: metody klas/struktur (glebokosc > 0),
+# static_assert(...) i inicjalizatory na poziomie 0. Prototypy (poziom 0, bez "=") sie nie licza. ----
+poza = list(kod)
+for f, (_, _, a, b) in funkcje.items():
+    for k in range(naglowek[f], b): poza[k] = " " if poza[k] != "\n" else "\n"
+poza = "".join(poza)
+poza_tok = set()
+for m in re.finditer(r'\b[A-Za-z_]\w*\b', poza):
+    k = m.start()
+    if glab[k] > 0: poza_tok.add(m.group(0)); continue
+    lin_a = poza.rfind("\n", 0, k) + 1; lin_b = poza.find("\n", k); lin = poza[lin_a:lin_b if lin_b >= 0 else len(poza)]
+    if "static_assert" in lin or ("=" in lin and lin.find("=") < k - lin_a): poza_tok.add(m.group(0))
+poza_tok = rozwin(poza_tok)
+POZA = "(klasy i poziom globalny)"
+
 wola, wskaz = {}, {}   # wywolania f(...) oraz przekazania nazwy bez wywolania (server.on(..., handler), irq handler)
 for f, (_, cialo, _, _) in funkcje.items():
     w, p = [], []
     for m in re.finditer(r'\b(\w+)\b(\s*\()?', cialo):
         g = m.group(1)
+        if g in makra:                                   # od 1.2: funkcje wolane przez makro
+            for h in sorted(rozwin({g})):
+                if h in nazwy and h != f and h not in w: w.append(h)
+            continue
         if g in nazwy and g != f:
             if m.group(2):
                 if g not in w: w.append(g)
             elif g not in p and g not in w:
                 p.append(g)
     wola[f], wskaz[f] = w, p
+wola_poza = sorted(t for t in poza_tok if t in nazwy)    # od 1.2: wolane z metod klas / static_assert / inicjalizatorow
 
 slad = {}
 for f, (_, cialo, _, _) in funkcje.items():
@@ -250,7 +294,7 @@ for st in p0.split(";"):
 uzycie = {z: [] for z in zmienne}
 fun_zm = {f: [] for f in funkcje}
 for f, (_, cialo, _, _) in funkcje.items():
-    tok = set(re.findall(r'\b[A-Za-z_]\w*\b', cialo))
+    tok = rozwin(set(re.findall(r'\b[A-Za-z_]\w*\b', cialo)))   # od 1.2: z makrami
     for z in zmienne:
         if z in tok:
             uzycie[z].append(f); fun_zm[f].append(z)
@@ -264,9 +308,15 @@ def rdzenie_zm(z):
         elif r == "przerwanie": s.add("p")
     return s
 
+# od 1.2: zmienne uzyte tylko w metodach klas / inicjalizatorach (deklaracja sama w sobie sie nie liczy)
+poza_zm = set()
+for z in zmienne:
+    if z in poza_tok and len(re.findall(r'\b' + re.escape(z) + r'\b', poza)) > 1: poza_zm.add(z)
+
 def klasa_zm(z):
     s = rdzenie_zm(z)
-    if not uzycie[z]: return "nieuzywana"
+    if z in ZEWNETRZNE: return "biblioteka"
+    if not uzycie[z]: return "poza funkcjami" if z in poza_zm else "nieuzywana"
     if {"0", "1"} <= s: return "wspolna"
     if "p" in s: return "przerwanie"
     if s == {"0"}: return "rdzen 0"
@@ -307,12 +357,13 @@ for root in KORZENIE[0] + KORZENIE[1]:
         linie.append(f"\n### {root} (linia {funkcje[root][0]})\n")
         drzewo(root, 0, frozenset())
 
-wolane = {h for w in wola.values() for h in w} | {h for w in wskaz.values() for h in w}
+wolane = {h for w in wola.values() for h in w} | {h for w in wskaz.values() for h in w} | set(wola_poza) | set(ZEWNETRZNE)
 korzenie_wsz = set(KORZENIE[0] + KORZENIE[1])
 osierocone = sorted(f for f in nazwy if f not in wolane and f not in korzenie_wsz and f not in widziane
-                    and not f.startswith(RDZEN_1_PREFIKSY) and f not in przerw)
+                    and not f.startswith(RDZEN_1_PREFIKSY) and f not in przerw and not f.startswith("__wrap_"))
+owiniete = sorted(f for f in nazwy if f.startswith("__wrap_"))   # od 1.2: podmiany linkera (--wrap w platform.local.txt)
 
-KL_KOL = ["wspolna", "przerwanie", "rdzen 0", "rdzen 1", "nieuzywana", "?"]
+KL_KOL = ["wspolna", "przerwanie", "rdzen 0", "rdzen 1", "poza funkcjami", "biblioteka", "nieuzywana", "?"]
 zm_lista = sorted((z for z in zmienne if not zmienne[z]["const"]), key=lambda z: (KL_KOL.index(klasa_zm(z)), z.lower()))
 ile = {k: sum(1 for z in zm_lista if klasa_zm(z) == k) for k in KL_KOL}
 ostrz = [z for z in zm_lista if uwaga_zm(z).startswith("SPRAWDZ")]
@@ -341,9 +392,16 @@ with open(out_path, "w", encoding="utf-8") as o:
         u = uzycie[z]
         fu = ", ".join(u[:8]) + (f" … (+{len(u) - 8})" if len(u) > 8 else "")
         o.write(f"| `{z}` | {zmienne[z]['linia']} | {'tak' if zmienne[z]['volatile'] else ''} | {klasa_zm(z)} | {uwaga_zm(z)} | {fu} |\n")
+    o.write("\n## Funkcje niewywoływane bezpośrednio\n\n")
     if osierocone:
-        o.write("\n## Funkcje niewywoływane bezpośrednio\n\nWołane przez wskaźnik w sposób niewidoczny dla skryptu albo nieużywane:\n\n")
+        o.write("Wołane przez wskaźnik w sposób niewidoczny dla skryptu albo nieużywane (kandydaci do usunięcia - sprawdzić):\n\n")
         o.write(", ".join(f"`{f}` ({funkcje[f][0]})" for f in osierocone) + "\n")
+    else:
+        o.write("Brak - każda funkcja jest wołana z kodu, makra, metody klasy albo z biblioteki.\n")
+    if wola_poza:
+        o.write("\nWołane z metod klas / static_assert / inicjalizatorów (poza drzewem): " + ", ".join(f"`{f}`" for f in wola_poza) + "\n")
+    if owiniete:
+        o.write(f"\nPodmiany linkera (`--wrap` w platform.local.txt, wołane przez bibliotekę LittleFS): {len(owiniete)} funkcji `__wrap_lfs_*`\n")
 
 # ---- drzewo.html ----
 dane = {

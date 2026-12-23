@@ -1,0 +1,12 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Pico - logowanie</title></head><body style="font-family:sans-serif;background:#111;color:#eee">
+<div style="max-width:320px;margin:15vh auto;background:#223;padding:20px;border:2px solid #58f">
+ <b id="nag">Pico2W flasher</b><p>Haslo:</p>
+ <input id="pw" type="password" style="width:100%;padding:6px;box-sizing:border-box" onkeydown="if(event.key=='Enter')zaloguj()" autofocus>
+ <p><button onclick="zaloguj()" style="padding:6px 18px">Zaloguj</button> <span id="lerr" style="color:#f66"></span></p>
+</div>
+<div style="position:fixed;bottom:4px;right:10px;font-size:11px;color:#777">Pomyslodawca projektu: Rafal Cichosz (rpc)</div>
+<script src="/l.js"></script>
+<script>if(location.search.indexOf('s=0')>=0) sessionStorage.clear(); else if(sessionStorage.getItem('pk')) location.replace('/p');
+fetch('/hello').then(r=>r.text()).then(t=>{ const n=(t.match(/nazwa=([a-z0-9-]+)/)||[])[1]; if(n){ document.getElementById('nag').textContent=n; document.title=n+' - logowanie'; } }).catch(()=>{});</script>
+</body></html>

@@ -1,13 +1,12 @@
-# Drzewo wywołań – Pico2W flasher 1.00
+# Drzewo wywołań – Pico2W flasher 1.07
 
-Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents\Arduino\pico2w_flasher_meshtastic\pico2w_flasher_meshtastic.ino` (527 funkcji, 383 zmiennych globalnych). Widok do klikania: `drzewo.html`. Przybliżone: funkcje z lambd (np. obsługa strony w `server.on`) są liczone do funkcji, w której lambda leży; `(wyżej)` = rozwinięte wcześniej, `↺` = rekurencja, `…` = głębiej niż limit. W nawiasach `C0_…`/`CR_…` – ślad watchdoga ustawiany w tej funkcji.
+Wygenerowane 2026-12-23 skryptem `zrob_drzewo.py` 1.2 z `%USERPROFILE%\Documents\Arduino\pico2w_flasher_meshtastic\pico2w_flasher_meshtastic.ino` (659 funkcji, 579 zmiennych globalnych). Widok do klikania: `drzewo.html`. Przybliżone: funkcje z lambd (np. obsługa strony w `server.on`) są liczone do funkcji, w której lambda leży; `(wyżej)` = rozwinięte wcześniej, `↺` = rekurencja, `…` = głębiej niż limit. W nawiasach `C0_…`/`CR_…` – ślad watchdoga ustawiany w tej funkcji.
 
-### setup (linia 7200)
+### setup (linia 7374)
 
 - **setup** `CR_IDLE`
   - stos0Maluj
   - strazSnapshot
-  - xfMtxInit
   - pmEarlyBoot
     - pmScrGet
     - pmGetMs
@@ -15,6 +14,8 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
       - pmW
     - pmClr
   - logText
+    - maskPryw
+      - prDomenaKon
     - logAppend
       - logLock
       - bootAppend
@@ -43,8 +44,6 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - strazObszar
     - hex8
     - strazIrqNazwa
-  - pulPokaz
-    - logf (wyżej)
   - crumb
   - fsP (wyżej)
   - readFileStr
@@ -71,13 +70,12 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
       - hexStr
     - pmTimeOk
     - nazwaOk
-    - saveSettings
-      - apS
-      - zapiszBezp
-      - fsP (wyżej)
-      - logText (wyżej)
     - logf (wyżej)
-  - saveSettings (wyżej)
+  - saveSettings
+    - apS
+    - zapiszBezp
+    - fsP (wyżej)
+    - logText (wyżej)
   - nlInit
   - mailWczytaj
     - mailFs
@@ -117,8 +115,10 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
             - fsP …
             - nowStr …
           - lfsZajety
+          - wspWez
           - nowStr (wyżej)
           - nlFiltr
+          - nlRezerwa
           - nlWolneSzac
             - nlKalibruj …
           - nlUsunNajstarszy
@@ -138,11 +138,14 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
             - lzLit …
           - crc32Calc
           - blokiB
+          - wspOddaj
       - nlInit
       - mailZapiszStan (wyżej)
+      - fsWolne
+        - lfsInfo
+          - lfsZajety
       - nlNazwa
       - logf (wyżej)
-      - logText (wyżej)
     - xfPinyWolne
     - logf (wyżej)
     - xfPioStart
@@ -168,24 +171,36 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - nlPrzelacz (wyżej)
     - pkgUstalGdzie
       - pklZmiana
+    - xfCzysc
+      - xfMontuj
+      - wspWez
+      - wspOddaj
+      - xfFormatuj
+        - xfMontuj
+      - logText (wyżej)
+      - logf (wyżej)
     - xfUruchom
       - xfMontuj
       - xfTestRW
       - xfZegarMHz (wyżej)
       - saveSettings (wyżej)
-      - xfFormatuj
-        - xfMontuj
+      - xfFormatuj (wyżej)
       - nlPrzelacz (wyżej)
       - pkgUstalGdzie (wyżej)
       - logf (wyżej)
   - pkgUstalGdzie (wyżej)
+  - pkgSlot1Uzupelnij
+    - fsP (wyżej)
+    - pkgUstalGdzie (wyżej)
+    - slotyZamien
+      - pklZmiana
+      - pkgUstalGdzie (wyżej)
+      - loadPkgMode (wyżej)
+    - logText (wyżej)
   - pkgUsunWszedzie
     - pkgUstalGdzie (wyżej)
   - slot2Jest
-  - slotyZamien
-    - pklZmiana
-    - pkgUstalGdzie (wyżej)
-    - loadPkgMode (wyżej)
+  - slotyZamien (wyżej)
   - strazStart
     - logText (wyżej)
   - vsysService
@@ -270,11 +285,11 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
         - ctEq
         - podpisOk
           - hexBytes
+          - logf (wyżej)
           - hmacSha256 (wyżej)
           - ctEq
           - hexStr
           - licOk
-          - logf (wyżej)
         - logf (wyżej)
         - zlaProba
           - probaDla
@@ -288,9 +303,9 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
         - opKtoUstaw
         - logf (wyżej)
   - handleStatus
-    - lfsInfo
-      - lfsZajety
+    - lfsInfo (wyżej)
     - lfsZajety
+    - slot2Jest
     - fsP (wyżej)
     - fwStateName
     - brTxt
@@ -299,6 +314,7 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - downgradeOk
     - downgradeTxt
       - downgradeOk
+    - czasTxt
     - myIp
       - ethUp
     - netEth
@@ -312,6 +328,7 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - obciazenieTxt
     - xfTxt
     - mqttTxt
+    - ruchTxt
     - netTxt
     - apTxt
       - apAktywne
@@ -319,7 +336,44 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - logiFlashTxt
       - nlWolneMail
         - nlWolneSzac (wyżej)
+      - nlRezerwa
     - mailWl
+    - stanTxt
+      - awTrwa
+      - awTxt
+      - czasTxt
+      - stOzn
+      - fwStateName
+      - brTxt (wyżej)
+      - ethUp
+      - netEth
+      - ethLaczeTxt1 (wyżej)
+      - ethTxt (wyżej)
+      - netWifi
+      - apTxt (wyżej)
+      - petlaObc
+      - pmFwOp
+      - obcNieTxt
+      - termTxt
+      - mbTxt (wyżej)
+      - domyslneHasla
+      - downgradeOk
+      - downgradeTxt (wyżej)
+      - ochrTxt
+      - naprOdliczTxt
+        - awTrwa
+      - logiFlashTxt (wyżej)
+      - mailWl
+      - xfTxt
+      - pktSuma
+        - pktTik
+      - naprStanTxt
+        - awTxt
+        - czasTxt
+        - naprLimit
+          - timeFromNtp
+          - czasTxt
+      - wzTxt
   - handleLog
     - logSince
   - handlePicoLog
@@ -335,6 +389,7 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - lfsZajety
     - handleDownload (wyżej)
     - flushLogToFlash (wyżej)
+    - wspWez
     - nlNazwa
     - lzGunzip
       - lzGetBit
@@ -342,14 +397,20 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
         - lzGetBit
       - lzSym
         - lzGetBit
+    - wspOddaj
   - handleDownloadFlashGz
     - lfsZajety
     - flushLogToFlash (wyżej)
+    - pobrZakres
     - nlNazwa
+    - pobrWyslij
+      - logText (wyżej)
+    - mailZapiszStan (wyżej)
   - handleDownloadFlashZip
     - lfsZajety
     - handleDownload (wyżej)
     - flushLogToFlash (wyżej)
+    - pobrZakres
     - nowStr (wyżej)
     - mailZip
       - zipCzas
@@ -359,6 +420,7 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
       - zipU32
         - b64Dane
           - b64Flush
+            - pobrWyslij …
             - mailStraz …
             - mailHttp …
           - b64Grp
@@ -371,6 +433,7 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
       - b64Grp (wyżej)
       - b64Put
         - b64Flush (wyżej)
+    - mailZapiszStan (wyżej)
   - handleDownloadBoot
     - lfsZajety
   - handleDownloadScript
@@ -531,6 +594,61 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - fsP (wyżej)
     - logText (wyżej)
     - nowStr (wyżej)
+  - wzOdNowa
+    - wzWczytaj
+      - fsP (wyżej)
+    - wzZapisz
+      - fsP (wyżej)
+    - naprawaZapis
+      - logf (wyżej)
+  - kopiaPrzywrocStart
+    - kopiaUzyt
+      - lfsZajety
+      - kopiaFs
+      - ver3
+      - fwVersionFromPkg (wyżej)
+      - verCmp
+    - wspWez
+    - kopiaFs
+    - wspOddaj
+    - pkgKlucz
+      - hexBytes
+      - hexStr
+      - saveSettings (wyżej)
+      - logText (wyżej)
+    - cfgpStrumien
+      - hmacSha256 (wyżej)
+    - shaInit
+    - shaUpd (wyżej)
+    - shaFin (wyżej)
+    - pbVarint
+    - logf (wyżej)
+  - kopiaUsun
+    - kopiaFs
+    - logf (wyżej)
+  - nvsWgr
+  - nvsGdzie
+    - partGdzie
+      - infoLine
+      - readFileStr (wyżej)
+      - fsP (wyżej)
+  - awTrwa
+  - awStop
+    - logf (wyżej)
+    - awKoniec
+      - naprawaZapis (wyżej)
+      - queueLora (wyżej)
+      - awEtapNa
+        - awZapisz
+          - fsP (wyżej)
+        - logf (wyżej)
+        - fsP (wyżej)
+  - naprOdblokuj
+    - nStWczytaj
+      - fsP (wyżej)
+    - nStZapisz
+      - fsP (wyżej)
+    - naprawaZapis (wyżej)
   - pakietUsun (wyżej)
   - wezelZapomnij
     - flushLogToFlash (wyżej)
@@ -546,10 +664,15 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - lfsZajety
     - fsP (wyżej)
     - readFileStr (wyżej)
+    - naprawyTxt
+      - kopiaTxt
+        - lfsZajety
+        - kopiaFs
+      - czasTxt
   - flushLogToFlash (wyżej)
   - myIp (wyżej)
 
-### loop (linia 8647)
+### loop (linia 10397)
 
 - **loop** `C0_APWEZ, C0_BRIDGE, C0_INNE, C0_LOGFLASH, C0_LORA, C0_MAIL, C0_MODBUS, C0_MQTT, C0_PLYTKA, C0_POWMAN, C0_PRACA, C0_SIEC, C0_STRONA, C0_USBPOWROT, C0_ZDARZ`
   - cfgZRdzenia1Usluga
@@ -577,8 +700,241 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - flushLogToFlash (wyżej)
     - plannedReboot
   - vsysService (wyżej)
+  - naprawaService
+    - awService
+      - fsP (wyżej)
+      - logText (wyżej)
+      - awEtapNa (wyżej)
+      - naprawaZapis (wyżej)
+      - queueLora (wyżej)
+      - logf (wyżej)
+      - awSprawdz
+      - awKoniec (wyżej)
+      - awZlec
+        - pkgMoz
+          - pkgSlotZ (wyżej)
+          - slotyZamien (wyżej)
+          - pkgSlot1Uzupelnij (wyżej)
+          - fsP (wyżej)
+          - readFileStr (wyżej)
+          - infoLine
+        - krokCo
+          - kopiaUzyt (wyżej)
+        - logf (wyżej)
+        - pkgSlotZ (wyżej)
+        - opKtoUstaw
+        - pakietAkcjaK (wyżej)
+      - kopiaUzyt (wyżej)
+      - kopiaFs
+      - timeFromNtp
+      - kopiaPrzywrocStart (wyżej)
+      - awPinLicz
+        - domyslneHasla
+        - hexBytes
+        - hmacSha256 (wyżej)
+        - pinOczywisty
+      - pkgMoz (wyżej)
+      - krokCo (wyżej)
+    - awTrwa
+    - swService
+      - verCmp
+      - downgradeOk
+      - naprawaZapis (wyżej)
+      - queueLora (wyżej)
+      - awTrwa
+      - pkgSlotZ (wyżej)
+      - pkgMoz (wyżej)
+      - krokCo (wyżej)
+      - opKtoUstaw
+      - pakietAkcjaK (wyżej)
+      - logf (wyżej)
+      - otaUsbTrwa
+      - obronaWstrzymana
+        - awTrwa
+        - otaUsbTrwa
+      - slotWer
+        - infoLine
+        - slotPlik (wyżej)
+        - readFileStr (wyżej)
+    - kpReakcja
+      - naprawaZapis (wyżej)
+      - logf (wyżej)
+      - legalnyMs
+      - awTrwa
+      - pkt
+        - pktTik
+        - pktProgi
+          - pktSuma (wyżej)
+          - naprawaZapis (wyżej)
+          - dostOkno
+          - queueLora (wyżej)
+      - queueLora (wyżej)
+      - timeFromNtp
+      - lfsZajety
+      - kopiaFs
+      - kopiaDoB
+        - kopiaFs
+        - logf (wyżej)
+      - kopiaPrzywrocStart (wyżej)
+    - nStWczytaj (wyżej)
+    - naprUzbrService
+      - nStZapisz (wyżej)
+      - naprawaZapis (wyżej)
+    - naprTrwaService
+      - logf (wyżej)
+      - naprawaZapis (wyżej)
+      - queueLora (wyżej)
+      - pkgMoz (wyżej)
+      - krokNast
+        - krokPoziom
+        - ochrTxt
+        - krokCo (wyżej)
+      - naprKrok
+        - pkgMoz (wyżej)
+        - krokCo (wyżej)
+        - kopiaPrzywrocStart (wyżej)
+        - opKtoUstaw
+        - pkgSlotZ (wyżej)
+        - pakietAkcjaK (wyżej)
+      - ochrTxt
+      - nTrStart
+    - wzService
+      - wzWczytaj (wyżej)
+      - logText (wyżej)
+      - logf (wyżej)
+      - wzBity
+      - naprawaZapis (wyżej)
+      - verCmp
+      - queueLora (wyżej)
+      - wzZapisz (wyżej)
+    - rxService
+      - pkt (wyżej)
+      - naprawaZapis (wyżej)
+      - queueLora (wyżej)
+    - naprOcenaService
+      - nOcZapisz
+        - nStWczytaj (wyżej)
+        - nStZapisz (wyżej)
+      - naprawaZapis (wyżej)
+      - czasTxt
+    - dostService
+      - dostOkno
+      - logText (wyżej)
+      - logf (wyżej)
+      - czasTxt
+      - pkt (wyżej)
+      - naprawaZapis (wyżej)
+      - dostOdrzuc
+        - dostOkno
+        - pkt (wyżej)
+        - naprawaZapis (wyżej)
+        - hexId
+        - queueLora (wyżej)
+      - dostPrzyjmij
+        - dostOkno
+        - logf (wyżej)
+        - hexId
+      - hexId
+      - queueLoraReport
+        - queueLora (wyżej)
+      - dostZmianaKoniec
+        - dostOkno
+        - pmFwOp
+        - hexId
+        - logf (wyżej)
+        - zmKinds
+        - queueLoraReport (wyżej)
+        - pkt (wyżej)
+        - naprZrobilbym
+          - obronaWstrzymana (wyżej)
+          - logf (wyżej)
+          - otaUsbTrwa
+          - pkgMoz (wyżej)
+          - krokCo (wyżej)
+          - krokiTxt
+            - krokCo …
+            - krokPoziom …
+          - krokNast (wyżej)
+          - czasTxt
+          - ileOd
+          - naprLimit (wyżej)
+          - naprawaZapis (wyżej)
+          - ochrTxt
+          - naprOcenaStart
+            - nOcZapisz …
+          - dostOkno
+          - queueLora (wyżej)
+          - naprKrok (wyżej)
+          - timeFromNtp
+          - nStZapisz (wyżej)
+          - nTrStart
+      - rytmNadanie
+        - dostOkno
+        - czasTxt
+        - naprawaZapis (wyżej)
+        - pkt (wyżej)
+        - naprZrobilbym (wyżej)
+    - ciszaService
+      - naprawaZapis (wyżej)
+      - nOcZapisz (wyżej)
+      - dostOkno
+      - pkt (wyżej)
+      - naprZrobilbym (wyżej)
+    - werService
+      - dostOkno
+      - fsP (wyżej)
+      - naprawaZapis (wyżej)
+    - pkt (wyżej)
+    - ileOd
+    - naprZrobilbym (wyżej)
+    - naprawaZapis (wyżej)
+    - wzUczy
+    - wzTxt
+    - usbProg
+      - usbMostek
+    - queueLora (wyżej)
+    - porService
+      - timeFromNtp
+      - fsP (wyżej)
+      - pkt (wyżej)
+  - wspService
+    - wspOddaj
+    - logf (wyżej)
+    - queueLora (wyżej)
+    - kopiaZapisz0
+      - lfsZajety
+      - shaInit
+      - shaUpd (wyżej)
+      - shaFin (wyżej)
+      - kopiaFs
+      - kopiaAnaliza
+        - pbVarint
+        - pbU
+          - pbVarint
+          - pbSkip
+            - pbVarint …
+        - pbSkip (wyżej)
+        - shaInit
+        - shaUpd (wyżej)
+        - shaFin (wyżej)
+      - legalnyMs
+      - pkgKlucz (wyżej)
+      - cfgpStrumien (wyżej)
+      - kopiaRoznice
+        - kopiaSekcje
+          - pbVarint
+          - pbU (wyżej)
+          - pbSkip (wyżej)
+      - naprawaZapis (wyżej)
+      - wspOddaj
+      - pkt (wyżej)
+      - queueLora (wyżej)
+      - kopiaDoB (wyżej)
+      - logf (wyżej)
+      - timeFromNtp
   - core1Check
     - logf (wyżej)
+    - pulapkaC1
     - logText (wyżej)
     - c1MoznaRestart
       - c1Blokada
@@ -594,8 +950,9 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - ipPrywatne
     - ipDozwolone (wyżej)
     - wezelStartuje
-    - logf (wyżej)
     - flushLogToFlash (wyżej)
+    - wspWez
+    - logf (wyżej)
     - crumb0
   - apWezService
     - apWczytajPrzyp
@@ -632,8 +989,14 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - saveSettings (wyżej)
     - logText (wyżej)
   - usbPowrotService
-    - logf (wyżej)
+    - awTrwa
+    - obronaWstrzymana (wyżej)
+    - otaUsbTrwa
+    - otaCiszaOk
+      - otaUsbTrwa
+    - usbProg (wyżej)
     - logText (wyżej)
+    - logf (wyżej)
   - loraCmdService
     - loraAdres
     - logf (wyżej)
@@ -657,9 +1020,16 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - brTxt (wyżej)
     - brCzas
     - brWlacz (wyżej)
+    - logText (wyżej)
+    - nvsWgr
+    - nvsGdzie (wyżej)
+    - awTrwa
+    - kopiaUzyt (wyżej)
+    - kopiaPrzywrocStart (wyżej)
+    - awStop (wyżej)
+    - awTxt
     - downgradeTxt (wyżej)
     - downgradeUstaw (wyżej)
-    - logText (wyżej)
     - pmNextSleep
     - pmSetFlag (wyżej)
     - statusLine
@@ -668,6 +1038,7 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
       - netEth
       - ethTxt (wyżej)
       - brTxt (wyżej)
+    - ochrTxt
     - pmStatus
     - readFileStr (wyżej)
     - infoLine
@@ -681,6 +1052,7 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
   - fsP (wyżej)
   - logf (wyżej)
   - pklZmiana
+  - naprawaZapis (wyżej)
   - netService
     - nlKalibruj (wyżej)
     - xfUzService
@@ -729,19 +1101,14 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
         - pkgUsunWewn
           - pkgUstalGdzie (wyżej)
         - cfgpStart
-          - pkgKlucz
-            - hexBytes …
-            - hexStr …
-            - saveSettings …
-            - logText …
+          - pkgKlucz (wyżej)
         - cfgpStop
         - shaInit
         - fsP (wyżej)
         - crc32Calc
         - shaUpd (wyżej)
         - cfgpKawalek
-          - cfgpStrumien
-            - hmacSha256 …
+          - cfgpStrumien (wyżej)
         - shaFin (wyżej)
         - hexStr
         - pkgCrcPlik
@@ -796,7 +1163,6 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
             - b64Dane …
           - logf (wyżej)
           - mailZapiszStan (wyżej)
-        - stos0Wolne
       - nlUsunWszystkie (wyżej)
     - netUpdate
       - pkgOstatniNa1 (wyżej)
@@ -847,6 +1213,7 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - ethKonfig (wyżej)
     - logText (wyżej)
     - logf (wyżej)
+    - ethPhyDiag
     - ethLaczeTxt (wyżej)
     - ethDzierzawaTxt (wyżej)
     - ethHalfOstrz (wyżej)
@@ -858,12 +1225,11 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - ethPing
     - logf (wyżej)
     - queueLora (wyżej)
-    - ethDiag
-      - logf (wyżej)
     - ethNaprawa
       - ethKonfig (wyżej)
       - ethBeginT (wyżej)
       - logText (wyżej)
+    - naprawaZapis (wyżej)
   - ethZapasService
     - ethUp
     - logText (wyżej)
@@ -910,7 +1276,10 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
   - ledService
   - logFlashService
     - logText (wyżej)
+    - wzAnaliza
+      - bufSzukaj
     - logf (wyżej)
+    - awTrwa
     - flashCzeka
       - c1Cichy
     - flushLogToFlash (wyżej)
@@ -943,7 +1312,9 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - mailNiewyslane
     - mailProg
       - nlWolneMail (wyżej)
+      - nlRezerwa
     - nlWolneMail (wyżej)
+    - nlRezerwa
     - netDostep
     - queueLora (wyżej)
     - mailWyslij (wyżej)
@@ -951,9 +1322,11 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - netProblem (wyżej)
   - mqttService
     - mqRozlacz
+      - logf (wyżej)
     - ethUp
     - netDostep
     - mqPolacz `C0_MQTT_CONNACK, C0_PRACA`
+      - logf (wyżej)
       - mqLaczBezpiecznie (wyżej) `C0_MQTT_DNS, C0_MQTT_TCP, C0_PRACA`
       - mqStr
       - mqWyslij
@@ -961,11 +1334,35 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
       - crumb0
       - mqPreset
     - netProblem (wyżej)
+    - logf (wyżej)
     - mqOdebrany
       - mqWyslij (wyżej)
       - mqDodaj
     - mqStr
     - mqWyslij (wyżej)
+  - ruchService
+    - ruchRozlacz
+      - logf (wyżej)
+    - ethUp
+    - mqLaczBezpiecznie (wyżej) `C0_MQTT_DNS, C0_MQTT_TCP, C0_PRACA`
+    - mqStr
+    - mqDl
+    - ruchPisz
+    - logf (wyżej)
+    - timeFromNtp
+    - ruchPub
+      - mqDl
+      - ruchPisz
+    - ruchCzytaj
+    - ruchLinia
+      - ruchBlokada
+        - ruchZawiera
+      - ruchOdrzuc
+        - ruchZawiera
+      - timeFromNtp
+      - ruchPub (wyżej)
+  - mdnsService
+    - logf (wyżej)
   - internetService
     - netTestTeraz `C0_SIEC`
       - ethUp
@@ -978,10 +1375,11 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
   - sesjeZapiszRestart
     - fsP (wyżej)
   - plannedReboot
+  - syslogService
   - flashCzeka (wyżej)
   - zdFlushPub (wyżej)
 
-### setup1 (linia 8703)
+### setup1 (linia 10459)
 
 - **setup1** `CR_IDLE, CR_USB_INIT`
   - usbSpinZwolnij
@@ -994,7 +1392,7 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
   - usbSpinKoniec
     - spinZajete
 
-### loop1 (linia 8855)
+### loop1 (linia 10666)
 
 - **loop1** `CR_BR_USB, CR_IDLE, CR_USB_READ, CR_USB_STALL, CR_USB_TASK`
   - strazStart1
@@ -1006,6 +1404,7 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - logf (wyżej)
     - apiProbe
       - usbWriteAll
+        - otaUsbTrwa
       - apiPump
         - petlaTik
         - readHeltec
@@ -1013,6 +1412,9 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
             - heltecText …
             - apiFrame …
         - usbStallService
+          - awTrwa
+          - usbProg (wyżej)
+          - otaCiszaOk (wyżej)
           - restartUsbHost `CR_USB_DEINIT, CR_USB_INIT`
             - usbDevicePresent …
             - logText …
@@ -1024,15 +1426,18 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
             - spinWolne …
           - logf (wyżej)
     - nodeRecover
+      - awTrwa
+      - naprawaZapis (wyżej)
       - logf (wyżej)
-      - usbDevicePresent
       - logText (wyżej)
+      - usbDevicePresent
       - restartUsbHost (wyżej) `CR_USB_DEINIT, CR_USB_INIT`
       - nodeAliveAfter
         - apiPump (wyżej)
         - apiProbe (wyżej)
       - resetNodeFull
         - logText (wyżej)
+        - usbProg (wyżej)
         - runSeqBlocking
           - setLinesBlocking
           - usbWait
@@ -1052,8 +1457,11 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
   - logText (wyżej)
   - restartUsbHost (wyżej) `CR_USB_DEINIT, CR_USB_INIT`
   - crumb
+  - usbProg (wyżej)
+  - awTik
   - logf (wyżej)
   - usbDevicePresent
+  - awTrwa
   - resetNodeFull (wyżej)
   - flashCzeka (wyżej)
   - wezelStartuje
@@ -1062,27 +1470,31 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
       - crumb
       - fwSet
         - logf (wyżej)
-      - usbWriteAll
+      - usbWriteAll (wyżej)
       - apiPump (wyżej)
-    - usbWriteAll
+    - usbWriteAll (wyżej)
     - apiPump (wyżej)
     - logText (wyżej)
     - pbVarint
-    - pbSkip
-      - pbVarint
+    - pbSkip (wyżej)
     - putVar
     - put32
     - logf (wyżej)
   - apiStalaService
+    - obronaWstrzymana (wyżej)
     - apiConnect (wyżej) `CR_API`
-    - usbWriteAll
+    - usbWriteAll (wyżej)
     - apiPump (wyżej)
     - logText (wyżej)
+  - setLinesBlocking
   - apiConnect (wyżej) `CR_API`
-  - usbWriteAll
+  - usbWriteAll (wyżej)
   - apiPump (wyżej)
-  - queueLoraReport
-    - queueLora (wyżej)
+  - sondaDtr
+    - logText (wyżej)
+    - setLinesBlocking
+    - usbWait
+  - queueLoraReport (wyżej)
   - opKtoUstaw
   - etapZapisz
     - readFileStr (wyżej)
@@ -1106,6 +1518,7 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - logf (wyżej)
     - cfgZRdzenia1
       - saveSettings (wyżej)
+    - awTrwa
     - wersjaDozwolona (wyżej)
     - celZPakietu (wyżej)
     - plytkaOk (wyżej)
@@ -1118,12 +1531,12 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
         - put32
         - fwSet (wyżej)
         - crumb
-        - usbWriteAll
+        - usbWriteAll (wyżej)
         - apiPump (wyżej)
         - apiWaitReboot `CR_REBOOTWAIT`
           - crumb
           - apiPump (wyżej)
-          - usbWriteAll
+          - usbWriteAll (wyżej)
           - logText (wyżej)
           - waitNodeBoot (wyżej) `CR_BOOTWAIT`
           - apiConnect (wyżej) `CR_API`
@@ -1144,28 +1557,54 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - etapZapisz (wyżej)
     - espEnterAndSync
       - espParserReset
-      - runSeqBlocking (wyżej)
-      - logText (wyżej)
-      - usbWait
-      - drainUsb
+      - usbMostek
+      - usbProg (wyżej)
       - logf (wyżej)
-      - espCmd
-        - espSend
-          - put32
-          - usbWriteAll
-        - espRecv
+      - usbWait
+      - progUsbDoRom
+        - progUsbDoRomI
+          - usbWait
           - logf (wyżej)
-      - espWylaczWatchdogi
-        - espWriteReg
-          - put32
-          - espCmd (wyżej)
-        - espReadReg
-          - put32
-          - espCmd (wyżej)
+          - usbProg (wyżej)
+          - runSeqBlocking (wyżej)
+          - logText (wyżej)
+      - logText (wyżej)
+      - runSeqBlocking (wyżej)
+      - espSync
+        - usbWait
+        - drainUsb
+        - logf (wyżej)
+        - espCmd
+          - espSend
+            - put32 …
+            - usbWriteAll …
+          - espRecv
+            - logf …
+        - espParserReset
         - logText (wyżej)
+        - espWylaczWatchdogi
+          - espWriteReg
+            - put32 …
+            - espCmd …
+          - espReadReg
+            - put32 …
+            - espCmd …
+          - logText (wyżej)
     - espCmd (wyżej)
     - put32
     - timeoutPerMb
+    - partGdzie (wyżej)
+    - nvsWgr
+    - nvsGdzie (wyżej)
+    - nvsKasujRom
+      - espCmd (wyżej)
+      - put32
+      - logf (wyżej)
+    - espZwolnijStartProg
+      - espReadReg (wyżej)
+      - logText (wyżej)
+      - put32
+      - espCmd (wyżej)
     - runSeqBlocking (wyżej)
     - waitNodeBoot (wyżej) `CR_BOOTWAIT`
     - readFileStr (wyżej)
@@ -1191,9 +1630,14 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
         - logText (wyżej)
       - putVar
       - put32
-      - usbWriteAll
+      - usbWriteAll (wyżej)
       - apiPump (wyżej)
       - logf (wyżej)
+  - espEnterAndSync (wyżej)
+  - espZwolnijStartProg (wyżej)
+  - runSeqBlocking (wyżej)
+  - progUsbDoRom (wyżej)
+  - usbMostek
   - startSeq
     - logText (wyżej)
     - logf (wyżej)
@@ -1202,14 +1646,45 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
     - espEnterAndSync (wyżej)
     - espReadReg (wyżej)
     - logf (wyżej)
+    - espZwolnijStartProg (wyżej)
     - runSeqBlocking (wyżej)
   - rstPulse (wyżej)
+  - awPinWyslij
+    - apiConnect (wyżej) `CR_API`
+    - putVar
+    - put32
+    - usbWriteAll (wyżej)
+    - apiPump (wyżej)
+    - logText (wyżej)
+  - sondaCisza
+    - sondaDtr (wyżej)
+    - apiConnect (wyżej) `CR_API`
+    - usbWriteAll (wyżej)
+    - apiPump (wyżej)
+    - logText (wyżej)
+  - nvsKasujTeraz
+    - nvsGdzie (wyżej)
+    - logf (wyżej)
+    - logText (wyżej)
+    - espEnterAndSync (wyżej)
+    - nvsKasujRom (wyżej)
+    - espZwolnijStartProg (wyżej)
+    - runSeqBlocking (wyżej)
+    - queueLora (wyżej)
+  - kopiaPrzywrocC1
+    - apiConnect (wyżej) `CR_API`
+    - putVar
+    - put32
+    - usbWriteAll (wyżej)
+    - apiPump (wyżej)
+    - pbVarint
+    - pbSkip (wyżej)
   - runSeq
     - logText (wyżej)
   - readHeltec (wyżej)
   - usbStallService (wyżej)
   - brDoWezla
-    - usbWriteAll
+    - usbWriteAll (wyżej)
   - bootReportService
     - logText (wyżej)
     - apiConnect (wyżej) `CR_API`
@@ -1222,14 +1697,26 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
       - apiConnect (wyżej) `CR_API`
       - putVar
       - put32
-      - usbWriteAll
+      - usbWriteAll (wyżej)
       - apiPump (wyżej)
     - logf (wyżej)
   - mqDolService
     - apiConnect (wyżej) `CR_API`
     - putVar
-    - usbWriteAll
+    - usbWriteAll (wyżej)
     - apiPump (wyżej)
+  - kopiaService1
+    - awTrwa
+    - obronaWstrzymana (wyżej)
+    - kopiaJestA
+      - kopiaFs
+    - legalnyMs
+    - wspWez
+    - usbWriteAll (wyżej)
+    - apiPump (wyżej)
+    - apiConnect (wyżej) `CR_API`
+    - wspOddaj
+    - logText (wyżej)
   - nodeWatchService
     - apiProbe (wyżej)
     - logf (wyżej)
@@ -1239,437 +1726,637 @@ Wygenerowane 2026-12-16 skryptem `zrob_drzewo.py` 1.1 z `%USERPROFILE%\Documents
 
 | Ślad | Funkcja (linia) |
 | --- | --- |
-| `C0_APWEZ` | loop (8647) |
-| `C0_BRIDGE` | bridgeService (6568), loop (8647) |
-| `C0_BR_WRITE` | bridgeService (6568) |
-| `C0_ETHSTRAZ` | ethStraz (7062) |
-| `C0_INNE` | loop (8647) |
-| `C0_LOGFLASH` | loop (8647) |
-| `C0_LORA` | loop (8647) |
-| `C0_MAIL` | loop (8647) |
-| `C0_MAIL_HTTP` | mailHttp (5928) |
-| `C0_MODBUS` | loop (8647) |
-| `C0_MQTT` | loop (8647) |
-| `C0_MQTT_CONNACK` | mqPolacz (5527) |
-| `C0_MQTT_DNS` | mqLaczBezpiecznie (5500) |
-| `C0_MQTT_TCP` | mqLaczBezpiecznie (5500) |
-| `C0_PLYTKA` | loop (8647) |
-| `C0_POWMAN` | loop (8647) |
-| `C0_PRACA` | loop (8647), mqLaczBezpiecznie (5500), mqPolacz (5527) |
-| `C0_SIEC` | ethStraz (7062), loop (8647), netTestTeraz (5449) |
-| `C0_STRONA` | loop (8647) |
-| `C0_USBPOWROT` | loop (8647) |
-| `C0_ZDARZ` | loop (8647) |
-| `CR_API` | apiConnect (1638) |
-| `CR_BOOTWAIT` | waitNodeBoot (1693) |
-| `CR_BR_USB` | loop1 (8855) |
-| `CR_CFG` | sendConfig (1836) |
-| `CR_ETAP_FS` | flashPackage (2331) |
-| `CR_FLASH` | flashPackage (2331) |
-| `CR_IDLE` | loop1 (8855), setup (7200), setup1 (8703) |
-| `CR_REBOOTWAIT` | apiWaitReboot (1659) |
-| `CR_USB_DEINIT` | restartUsbHost (852) |
-| `CR_USB_INIT` | restartUsbHost (852), setup1 (8703) |
-| `CR_USB_READ` | loop1 (8855) |
-| `CR_USB_STALL` | loop1 (8855) |
-| `CR_USB_TASK` | loop1 (8855) |
+| `C0_APWEZ` | loop (10397) |
+| `C0_BRIDGE` | bridgeService (6751), loop (10397) |
+| `C0_BR_WRITE` | bridgeService (6751) |
+| `C0_ETHSTRAZ` | ethStraz (7238) |
+| `C0_INNE` | loop (10397) |
+| `C0_LOGFLASH` | loop (10397) |
+| `C0_LORA` | loop (10397) |
+| `C0_MAIL` | loop (10397) |
+| `C0_MAIL_HTTP` | mailHttp (6106) |
+| `C0_MODBUS` | loop (10397) |
+| `C0_MQTT` | loop (10397) |
+| `C0_MQTT_CONNACK` | mqPolacz (5537) |
+| `C0_MQTT_DNS` | mqLaczBezpiecznie (5510) |
+| `C0_MQTT_TCP` | mqLaczBezpiecznie (5510) |
+| `C0_PLYTKA` | loop (10397) |
+| `C0_POWMAN` | loop (10397) |
+| `C0_PRACA` | loop (10397), mqLaczBezpiecznie (5510), mqPolacz (5537) |
+| `C0_SIEC` | ethStraz (7238), loop (10397), netTestTeraz (5459) |
+| `C0_STRONA` | loop (10397) |
+| `C0_USBPOWROT` | loop (10397) |
+| `C0_ZDARZ` | loop (10397) |
+| `CR_API` | apiConnect (2086) |
+| `CR_BOOTWAIT` | waitNodeBoot (2213) |
+| `CR_BR_USB` | loop1 (10666) |
+| `CR_CFG` | sendConfig (2356) |
+| `CR_ETAP_FS` | flashPackage (2855) |
+| `CR_FLASH` | flashPackage (2855) |
+| `CR_IDLE` | loop1 (10666), setup (7374), setup1 (10459) |
+| `CR_REBOOTWAIT` | apiWaitReboot (2179) |
+| `CR_USB_DEINIT` | restartUsbHost (1068) |
+| `CR_USB_INIT` | restartUsbHost (1068), setup1 (10459) |
+| `CR_USB_READ` | loop1 (10666) |
+| `CR_USB_STALL` | loop1 (10666) |
+| `CR_USB_TASK` | loop1 (10666) |
 
 ## Zmienne globalne wg rdzeni
 
 Rdzeń 0 = sieć (setup/loop), rdzeń 1 = USB (setup1/loop1, callbacki TinyUSB), przerwanie = strażnik. Stałe (`const`/`constexpr`) pominięte. Zmienna lokalna o tej samej nazwie da fałszywe trafienie.
 
-wspolna: 137 · przerwanie: 4 · rdzen 0: 190 · rdzen 1: 50 · nieuzywana: 2
+wspolna: 235 · przerwanie: 4 · rdzen 0: 281 · rdzen 1: 57 · poza funkcjami: 1 · biblioteka: 1
 
-**Do sprawdzenia** (to nie wykryte błędy, tylko miejsca do przejrzenia: wspólna zmienna bez `volatile` i bez muteksu bywa poprawna, np. zapisywana tylko przed startem drugiego rdzenia): `bootBuf`, `brSt`, `c1FwOst`, `cfg`, `cmdBuf`, `etapStartCzas`, `etapStartTryb`, `flogSaved`, `fwMsg`, `mailNr`, `MalyFS`, `malyOk`, `mbTx`, `nlBytes`, `nlDelta`, `nlFirst`, `nlFs`, `nlGzSesja`, `nlKalGen`, `nlKalMs`, `nlKalOk`, `nlKalWolne`, `nlNext`, `nlRawSesja`, `nodeDev`, `nodeEnv`, `nodeFw`, `nodeLong`, `nodeShort`, `opKto`, `opTime`, `petla`, `pklGen`, `plEnv`, `plHwZ`, `plogSaved`, `plogTotal`, `plZgoda`, `pmApiAgoBoot`, `pmOn`, `pmWoke`, `ramMinWolne`, `XfFS`, `xfStan`, `zdBlad`, `zdOdMaila`
+**Do sprawdzenia** (to nie wykryte błędy, tylko miejsca do przejrzenia: wspólna zmienna bez `volatile` i bez muteksu bywa poprawna, np. zapisywana tylko przed startem drugiego rdzenia): `bootBuf`, `brKoniecMs`, `brSt`, `c1FwOst`, `cfg`, `chunkBuf`, `cmdBuf`, `dAdmLokMs`, `dAdmOkMs`, `dBleAuthMs`, `dostQ`, `dOstZmMs`, `dOstZmZr`, `dSekcje`, `dWifiMs`, `etapStartCzas`, `etapStartTryb`, `flogSaved`, `fwMsg`, `kpRestMs`, `mailNr`, `MalyFS`, `malyOk`, `mbTx`, `naprObs`, `naprOstOk`, `naprOstOkMs`, `naprZrob`, `nlBytes`, `nlDelta`, `nlFirst`, `nlFs`, `nlGzSesja`, `nlKalGen`, `nlKalMs`, `nlKalOk`, `nlKalWolne`, `nlNext`, `nlRawSesja`, `nodeDev`, `nodeEnv`, `nodeFw`, `nodeLong`, `nodeShort`, `nwLastCheck`, `opKto`, `opTime`, `petla`, `pklGen`, `pktB`, `pktGodz`, `plEnv`, `plHwZ`, `plogSaved`, `plogTotal`, `plZgoda`, `pmApiAgoBoot`, `pmOn`, `pmWoke`, `proby`, `ramMinWolne`, `rstPulseAt`, `swRatMs`, `wz`, `wzOpMs`, `XfFS`, `xfStan`, `zdBlad`, `zdOdMaila`
 
 | Zmienna | Linia | volatile | Klasa | Uwagi | Funkcje |
 | --- | --- | --- | --- | --- | --- |
-| `apiNodeNum` | 442 | tak | wspolna |  | apiFrame, logApiService, apiConnect, apiWaitReboot, sendConfig, bootReportService, mqPolacz, apiProbe |
-| `bootBuf` | 621 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | bootAppend, logFlashService, heltecText |
-| `bootLen` | 621 | tak | wspolna |  | bootAppend, logFlashService, heltecText |
-| `bootMesh` | 625 | tak | wspolna |  | logFlashService, heltecText |
-| `bootReportWanted` | 305 | tak | wspolna |  | bootReportService, setup |
-| `bootRom` | 624 | tak | wspolna |  | logFlashService, heltecText |
-| `bootStan` | 622 | tak | wspolna |  | flashCzeka, bootAppend, handleStatus, logFlashService, handleDownloadBoot, heltecText |
-| `bootStartMs` | 623 | tak | wspolna |  | flashCzeka, apiStalaService, logApiService, logFlashService, heltecText |
-| `brActive` | 257 | tak | wspolna |  | tuh_cdc_umount_cb, apiStalaService, logApiService, apiConnect, configFromPackage, flashPackage, flushLogToFlashImpl, mqttService … (+14) |
-| `brDown` | 256 |  | wspolna | kolejka miedzy rdzeniami (Ring) | bridgeService, readHeltec |
-| `brKoniecApi` | 258 | tak | wspolna |  | apiStalaService, brRozlacz, loop1 |
-| `brLost` | 260 | tak | wspolna |  | brRozlacz, bridgeService, readHeltec |
-| `brMqPom` | 263 | tak | wspolna |  | brDoWezla, brRozlacz, bridgeService |
-| `brPelny` | 263 | tak | wspolna |  | brRozlacz, bridgeService, readHeltec |
-| `brRamekUp` | 263 | tak | wspolna |  | brDoWezla, brRozlacz, bridgeService |
-| `brRebootMs` | 265 | tak | wspolna |  | bridgeService, loop1, heltecText |
-| `brSt` | 262 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | brDoWezla, bridgeService, loop1 |
-| `brUp` | 256 |  | wspolna | kolejka miedzy rdzeniami (Ring) | bridgeService, loop1 |
-| `brWezRst` | 264 | tak | wspolna |  | tuh_cdc_umount_cb, checkBootselReset, bridgeService, heltecText |
-| `c1FwOst` | 4240 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | cfgZRdzenia1, cfgZRdzenia1Usluga |
-| `c1FwReq` | 4240 | tak | wspolna |  | cfgZRdzenia1, cfgZRdzenia1Usluga |
-| `c1OkReq` | 4240 | tak | wspolna |  | cfgZRdzenia1, cfgZRdzenia1Usluga |
-| `c1Restart` | 406 | tak | wspolna |  | core1Check, setup1 |
-| `c1StartMs` | 407 | tak | wspolna |  | restartUsbHost, usbPowrotService, setup1, loop1 |
-| `cfg` | 111 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | ethMacUstaw, apiFrame, noteNodeInfo, chSecure, apiSendText, apiStalaService, logApiService, pkgKlucz … (+112) |
-| `chDown` | 458 | tak | wspolna |  | apiFrame, mqPolacz |
-| `chNazwa` | 458 |  | wspolna | wspolna bez volatile - pod muteksem | apiFrame, mqPolacz |
-| `cmdBuf` | 302 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | loraCmd, loraCmdService |
-| `cmdFrom` | 302 | tak | wspolna |  | loraCmd, loraCmdService |
-| `cmdPending` | 302 | tak | wspolna |  | loraCmd, loraCmdService |
-| `core1Beat` | 403 | tak | wspolna |  | c1Cichy, usbWait, setLinesBlocking, usbWriteAll, espRecv, apiPump, pkgCrcPlik, setup … (+4) |
-| `core1Parked` | 502 | tak | wspolna |  | pmGoSleep, pmCore1Park, core1Check |
-| `dlKrokiTrwa` | 630 | tak | wspolna |  | flashCzeka, zasobyService, dlKroki |
-| `etapPkgOk` | 537 | tak | wspolna |  | setup, loop1 |
-| `etapStart` | 537 | tak | wspolna |  | setup, loop1 |
-| `etapStartCzas` | 537 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | setup, loop1 |
-| `etapStartProba` | 537 | tak | wspolna |  | setup, loop1 |
-| `etapStartTryb` | 537 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | setup, loop1 |
-| `flBezCfg` | 401 | tak | wspolna |  | etapZapisz, pakietAkcjaK, flashPackage, handleFwFlash, loop1, netService |
-| `flogLastMs` | 4687 |  | wspolna | wspolna bez volatile - pod muteksem | flushLogToFlashImpl, logFlashService |
-| `flogSaved` | 4687 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | flushLogToFlashImpl, logFlashService, brRozlacz |
-| `flTylkoApp` | 400 | tak | wspolna |  | etapZapisz, noteNodeInfo, pakietAkcjaK, flashPackage, handleFwFlash, loop1, netService |
-| `flTylkoOta` | 399 | tak | wspolna |  | noteNodeInfo, pakietAkcjaK, flashPackage, handleFwFlash, loop1, netService |
-| `flushMtx` | 4826 |  | wspolna |  | flushLogToFlash |
-| `fsReady` | 509 | tak | wspolna |  | plytkaService, handleDownloadPico, nlPrzelacz, flushLogToFlashImpl, zdFlushPub, logFlashService, handleDownloadFlash, handleDownloadFlashZip … (+7) |
-| `fwMsg` | 414 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | fwSet, configFromPackage, pakietUsun, pakietAkcjaK, flashPackage, handleStatus, handleFwBegin, handleFwEnd … (+6) |
-| `fwPct` | 413 | tak | wspolna |  | fwSet, flashFail, cfgFail, apiConnect, sendConfig, pakietUsun, pakietAkcjaK, flashPackage … (+8) |
-| `fwState` | 412 | tak | wspolna |  | flashFail, lfsZajety, apiSendText, apiStalaService, logApiService, cfgFail, apiConnect, loraQService … (+42) |
-| `heltecMounted` | 612 | tak | wspolna |  | tuh_cdc_mount_cb, tuh_cdc_umount_cb, restartUsbHost, apiStalaService, logApiService, bootReportService, pakietAkcjaK, flashPackage … (+14) |
-| `lastApiUse` | 486 | tak | wspolna |  | apiAgoSec, apiConnect, brRozlacz, apiProbe, nodeWatchService, loop1 |
-| `lcIdx` | 369 | tak | wspolna |  | queueLora, loraCmdService |
-| `logBuf` | 609 |  | wspolna | wspolna bez volatile - pod muteksem | logAppend, logSince, handleDownload, flushLogToFlashImpl, mailRam |
-| `logHead` | 610 |  | wspolna | wspolna bez volatile - pod muteksem | logAppend, logSince, handleDownload, flushLogToFlashImpl, mailRam |
-| `logMtx` | 615 |  | wspolna |  | logLock, logAppend, logText, logSince, picoLogSnapshot, handleDownload, zdFlush, flushLogToFlashImpl … (+5) |
-| `logNodeNum` | 481 | tak | wspolna |  | runSeqBlocking, apiFrame, apiWaitReboot, waitNodeBoot, sendConfig, handleInfo, krtTxt, loraAdres … (+3) |
-| `logTotal` | 617 | tak | wspolna |  | logAppend, logSince, handleDownload, flushLogToFlashImpl, logFlashService, mailRam, brRozlacz |
-| `logWrapped` | 611 |  | wspolna | wspolna bez volatile - pod muteksem | logAppend, logSince, handleDownload, flushLogToFlashImpl, mailRam |
-| `loraPreset` | 459 | tak | wspolna |  | apiFrame, mqPolacz |
-| `loraQ` | 298 |  | wspolna | wspolna bez volatile - pod muteksem | queueLora, loraQService, loop1 |
-| `loraQMtx` | 300 |  | wspolna |  | queueLora, loraQService, handleSettingsPost, c1Blokada, loop1, loraCmdService |
-| `loraQn` | 298 | tak | wspolna |  | queueLora, loraQService, pmService, loop1, netService |
-| `loraUsePreset` | 459 | tak | wspolna |  | apiFrame, mqPolacz |
-| `mailNr` | 4681 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlUsunNajstarszy, nlPrzelacz, mailWczytaj, mailZapiszStan, nlUsunWszystkie, mailWyslij, wezelZapomnij, mailNiewyslane … (+2) |
-| `MalyFS` | 55 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | fsP, handleStatus, ustawUsun, setup |
-| `malyOk` | 56 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | fsP, handleStatus, handleFwBegin, handleFwChunkDone, handleInfo, loadSettings, saveSettings, zdFlush … (+2) |
-| `mbTx` | 5648 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | mbTelemetria, mbTxService |
-| `mqDn` | 460 |  | wspolna | wspolna bez volatile - pod muteksem | mqOdebrany, mqDolService |
-| `mqDnN` | 460 |  | wspolna | wspolna bez volatile - pod muteksem | mqOdebrany, mqDolService |
-| `mqMtx` | 462 |  | wspolna |  | apiFrame, mqOdebrany, mqPolacz, mqttService, mqDolService, c1Blokada |
-| `mqUp` | 460 |  | wspolna | wspolna bez volatile - pod muteksem | apiFrame, mqttService |
-| `mqUpN` | 460 |  | wspolna | wspolna bez volatile - pod muteksem | apiFrame, mqttService |
-| `mqUtrac` | 461 | tak | wspolna |  | mqDodaj, mqttTxt, mqDolService |
-| `mqWez` | 457 |  | wspolna | wspolna bez volatile - pod muteksem | apiFrame, mqttService |
-| `mqWezSeq` | 457 | tak | wspolna |  | apiFrame, mqttService |
-| `nlBytes` | 4679 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlRozmiar, nlInit, nlUsunNajstarszy, nlPrzelacz, logZwolnij, flushLogToFlashImpl, logiFlashTxt, miejsceNaPakiet … (+4) |
-| `nlDelta` | 4706 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlKalibruj, nlWolneSzac, nlUsunNajstarszy, flushLogToFlashImpl |
-| `nlFirst` | 4679 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlInit, nlUsunNajstarszy, nlPrzelacz, logZwolnij, flushLogToFlashImpl, handleDownloadFlash, handleDownloadFlashZip, handleDownloadFlashGz … (+8) |
-| `nlFs` | 4672 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlRezerwa, nlInit, nlWolne, nlUsunNajstarszy, nlPrzelacz, logZwolnij, flushLogToFlashImpl, handleDownloadFlash … (+10) |
-| `nlGzSesja` | 4686 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | flushLogToFlashImpl, logiFlashTxt |
-| `nlKalGen` | 4706 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlKalibruj, netService |
-| `nlKalMs` | 4706 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlKalibruj, netService |
-| `nlKalOk` | 4706 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlKalibruj, nlWolneSzac, nlPrzelacz, xfUzService, netService |
-| `nlKalWolne` | 4706 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlKalibruj, nlWolneSzac |
-| `nlNext` | 4679 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlInit, nlPrzelacz, logZwolnij, flushLogToFlashImpl, handleDownloadFlash, handleDownloadFlashZip, handleDownloadFlashGz, mailWczytaj … (+7) |
-| `nlRawSesja` | 4686 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | flushLogToFlashImpl, logiFlashTxt |
-| `nodeDev` | 451 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | apiFrame, plytkaService, wezelZapomnij |
-| `nodeEnv` | 451 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | apiFrame, plytkaTxt, plytkaService, plytkaOk, flashPackage, handleStatus, wezelZapomnij |
-| `nodeFw` | 303 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | apiFrame, loraQService, pakietAkcjaK, flashPackage, handleInfo, mailWyslij, wezelZapomnij, netDownload |
-| `nodeHw` | 450 | tak | wspolna |  | apiFrame, plytkaTxt, plytkaService, plytkaOk, handleStatus, wezelZapomnij |
-| `nodeLines` | 614 | tak | wspolna |  | wezelOkService, usbPowrotService, loop1, heltecText |
-| `nodeLong` | 303 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | apiFrame, bootReportService, handleInfo, mailWyslij |
-| `nodeShort` | 303 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | apiFrame, bootReportService, handleInfo |
-| `nodeTemp` | 443 | tak | wspolna |  | termService, heltecText |
-| `nodeTempMs` | 443 | tak | wspolna |  | termService, heltecText |
-| `nodeTimeOk` | 701 | tak | wspolna |  | nowStr, bootTimeStr, heltecText |
-| `nodeTodMs` | 702 | tak | wspolna |  | nowStr, bootTimeStr, heltecText |
-| `nodeTodSec` | 702 | tak | wspolna |  | nowStr, bootTimeStr, heltecText |
-| `opKto` | 3518 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | opKtoUstaw, loop |
-| `opTime` | 431 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | etapZapisz, opTimeStr, pakietAkcjaK, handleFwFlash, handleCfgSend, loop1, netService |
-| `petla` | 8283 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | petlaTik, obciazenieTxt, zasobyTxt, zasobyService |
-| `pkgNaXf` | 1376 | tak | wspolna |  | pkgFs, pkgUstalGdzie, lfsZajety, slotyZamien, pkgPrzedNowym, pakietLista, pakietAkcjaK, handleFwEnd … (+1) |
-| `pkgWgranyFlag` | 402 | tak | wspolna |  | flashPackage, netService |
-| `pklGen` | 1378 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | pklZmiana, pakietLista, nlKalibruj, netService |
-| `plEnv` | 2122 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | plytkaWczytaj, plytkaZapisz, plytkaTxt, plytkaService, plytkaOk, handleStatus, wezelZapomnij |
-| `plHwZ` | 2122 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | plytkaWczytaj, plytkaZapisz, plytkaService, plytkaOk, handleStatus, wezelZapomnij |
-| `plogBuf` | 656 |  | wspolna | wspolna bez volatile - pod muteksem | logText, picoLogSnapshot, zdFlush |
-| `plogHead` | 657 |  | wspolna | wspolna bez volatile - pod muteksem | logText, picoLogSnapshot, zdFlush |
-| `plogSaved` | 659 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | zdFlush, loop |
-| `plogTotal` | 659 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | logText, zdFlush, loop |
-| `plogWrapped` | 658 |  | wspolna | wspolna bez volatile - pod muteksem | logText, picoLogSnapshot, zdFlush |
-| `plZgoda` | 2123 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | plytkaZgoda, plytkaOk |
-| `plZgodaMs` | 2123 | tak | wspolna |  | plytkaZgoda, plytkaOk |
-| `pmApiAgoBoot` | 487 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | apiAgoSec, pmLoadState |
-| `pmCheckDone` | 504 | tak | wspolna |  | pmService, loop1 |
-| `pmCheckReq` | 504 | tak | wspolna |  | pmService, loop1 |
-| `pmOn` | 496 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | setup, pmActive, pmSetFlag, pmBootselOff, pmLoadState, pmService, pmExtend, pmStatus … (+4) |
-| `pmPark` | 502 | tak | wspolna |  | pmGoSleep, loop1 |
-| `pmWoke` | 505 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | setup, pmEarlyBoot, pmLoadState, pmService, usbBootFixService, usbPowrotService, loop1 |
-| `ramMinWolne` | 8284 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | petlaTik, obciazenieTxt, zasobyTxt |
-| `reqCmd` | 398 | tak | wspolna |  | pakietAkcjaK, handleFwFlash, handleCfgSend, checkBootselReset, setup, loop1, netService |
-| `resetNodeAfterUpdate` | 306 | tak | wspolna |  | setup, loop1 |
-| `rstPlanMs` | 4683 |  | wspolna | wspolna bez volatile - pod muteksem | logFlashService, loop1 |
-| `rstWezlaMs` | 626 | tak | wspolna |  | flashCzeka, usbPowrotService, setup1, resetNodeFull, rstPulse |
-| `setupKoniec` | 510 | tak | wspolna |  | usbPowrotService, loop, loop1 |
-| `strazGotowe` | 688 | tak | wspolna |  | strazSnapshot, loop1 |
-| `totalBytes` | 613 | tak | wspolna |  | handleStatus, handleFwBegin, nlWolne, fsWolne, miejsceNaPakiet, zasFlashWolne, zasobyTxt, readHeltec … (+1) |
-| `upActive` | 417 | tak | wspolna |  | plytkaService, pakietUsun, pakietLista, pakietAkcjaK, pkgOstatniNa1, handleRoot, handleStatus, handleLog … (+21) |
-| `usbHostReq` | 503 | tak | wspolna |  | usbBootFixService, usbPowrotService, loop1 |
-| `usbRatunek` | 406 | tak | wspolna |  | core1Check, setup1, loop1 |
-| `wezSetupMs` | 269 | tak | wspolna |  | wezelStartuje, bridgeService, heltecText |
-| `wezStartMs` | 269 | tak | wspolna |  | wezelStartuje, bridgeService, usbPowrotService, heltecText |
-| `XfFS` | 5345 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | pkgFs, pkgUstalGdzie, fsP, pkgUsunWszedzie, slot2Jest, metaTxt, metaZapisz, metaUstawTresc … (+15) |
-| `xfKarmDo` | 4708 | tak | wspolna |  | nlKalibruj, xfLRead |
-| `xfStan` | 5086 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | pkgFs, pkgUstalGdzie, pkgUsunWszedzie, slot2Jest, metaTxt, slot2Usun, slotyZamien, pkgPrzedNowym … (+13) |
-| `zasPauza` | 661 | tak | wspolna |  | apiConnect, handleDownload, handleDownloadFlash, handleDownloadFlashZip, handleDownloadFlashGz, mailWyslij, startWifi, wifiOff … (+4) |
-| `zdBlad` | 660 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | handleStatus, zdFlush |
-| `zdOdMaila` | 4795 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | zdFlush, mailService |
-| `lwipCtx` | 65 | tak | przerwanie |  | ethDiag, ethStart, strazZapis, c1Blokada |
-| `strazAlarm` | 7887 | tak | przerwanie |  | strazZapis, strazStart |
-| `strazAlarm1` | 687 | tak | przerwanie |  | strazZapis, strazStart1 |
-| `strazRam` | 683 | tak | przerwanie |  | setup, pulapkaZapisz, strazZapis, strazSnapshot, strazPokaz, hfZapis, lw1Raport |
-| `alarmIle` | 3573 |  | rdzen 0 |  | alarmDodaj, mailWyslij, mailService |
-| `alarmOdMs` | 3573 |  | rdzen 0 |  | alarmDodaj, mailService |
-| `alarmy` | 3573 |  | rdzen 0 |  | alarmDodaj, mailWyslij, mailService |
-| `apF` | 8410 |  | rdzen 0 |  | apWczytajPrzyp, apZapiszPrzyp, apPrzyp, apFwdService, apMqService, apTxt, handleApWez |
-| `apFn` | 8410 |  | rdzen 0 |  | apWczytajPrzyp, apZapiszPrzyp, apPrzyp, apFwdService, apMqService, apTxt, handleApWez |
-| `apL` | 8409 |  | rdzen 0 |  | apZnajdz, apSkan, apTxt, handleApWez |
-| `apLn` | 8409 |  | rdzen 0 |  | apZnajdz, apSkan, apTxt, handleApWez |
-| `apM` | 8411 |  | rdzen 0 |  | apMqService, apTxt, handleApWez |
-| `apMcLic` | 8412 |  | rdzen 0 |  | apMcService, apTxt |
-| `apMcOn` | 8412 |  | rdzen 0 |  | apMcService, apTxt |
-| `apMcU` | 8412 |  | rdzen 0 |  | apMcService |
-| `apMqLic` | 8412 |  | rdzen 0 |  | apMqService |
-| `apMqOn` | 8411 |  | rdzen 0 |  | apMqService, apTxt |
-| `apMqSrv` | 8411 |  | rdzen 0 |  | apMqService |
-| `apNtpOn` | 8412 |  | rdzen 0 |  | apNtpService |
-| `apNtpU` | 8412 |  | rdzen 0 |  | apNtpService |
-| `audK` | 3517 |  | rdzen 0 |  | tokenOk, handleSettingsPost |
-| `audKto` | 3517 |  | rdzen 0 |  | tokenOk, audytOp, handleSettingsPost, handleApWez |
-| `brCl` | 6538 |  | rdzen 0 |  | brRozlacz, bridgeService |
-| `brKbDown` | 263 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | brRozlacz, bridgeService, usbPowrotService |
-| `brOd` | 6539 |  | rdzen 0 |  | brRozlacz, bridgeService |
-| `brSrv` | 297 |  | rdzen 0 |  | bridgeService |
-| `brUntil` | 259 |  | rdzen 0 |  | handleStatus, checkBootselReset, brTxt, brWlacz, bridgeService, pmBusy, statusLine |
-| `c1Cisza` | 580 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | crumb0, loop |
-| `c1Ratunek` | 581 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | crumb0, c1MoznaRestart, core1Check |
-| `cfgpS` | 1781 |  | rdzen 0 |  | cfgpStart, cfgpStop, cfgpKawalek |
-| `chunkBuf` | 3495 |  | rdzen 0 |  | handleFwChunkData, chunkShaOk, handleFwChunkDone, handleFwEnd |
-| `chunkExpCrc` | 3498 |  | rdzen 0 |  | handleFwChunkData, handleFwChunkDone |
-| `chunkLen` | 3496 |  | rdzen 0 |  | handleFwChunkData, chunkShaOk, handleFwChunkDone |
-| `chunkOffset` | 3498 |  | rdzen 0 |  | handleFwChunkData, handleFwChunkDone |
-| `chunkOverflow` | 3497 |  | rdzen 0 |  | handleFwChunkData, handleFwChunkDone |
-| `chunkResult` | 3499 |  | rdzen 0 |  | handleFwChunkData, handleFwChunkDone |
-| `chunkT0` | 3501 |  | rdzen 0 |  | handleFwChunkData, handleFwChunkDone |
-| `dlBuf` | 9662 |  | rdzen 0 |  | netDownload, netUpdate |
-| `dlGot` | 576 |  | rdzen 0 |  | authOk, netDownload |
-| `dlHttpMs` | 576 |  | rdzen 0 |  | netDownload |
-| `dlHttpWl` | 576 |  | rdzen 0 |  | authOk, netDownload |
-| `dlPiasek` | 307 |  | rdzen 0 |  | loraCmdService, netDownload |
-| `dlReq` | 308 |  | rdzen 0 |  | pmFwOp, zasobyService, loraCmdService, dlKroki, netService |
-| `dlSize` | 576 |  | rdzen 0 |  | authOk, netDownload |
-| `dlSprawdz` | 9700 |  | rdzen 0 |  | dlKroki, netDownload |
-| `dnsServer` | 598 |  | rdzen 0 |  | startWifi, wifiOff, startApOnly, wifiService, loop |
-| `e51` | 185 |  | rdzen 0 |  | ethPhyLink, ethFlagi, ethStart |
-| `e55` | 184 |  | rdzen 0 |  | ethPhyLink, ethStart |
-| `eth` | 233 |  | rdzen 0 |  | ethDhcp, myIp, ethUp, ethTxt, ethKonfig, ethBeginT, ethService, ethZapasService … (+7) |
-| `ethAwaria` | 238 |  | rdzen 0 |  | ethZapasService, ethStraz |
-| `ethFlInne` | 6821 |  | rdzen 0 |  | ethFlagi, ethFlagiTxt |
-| `ethFlNieos` | 6821 |  | rdzen 0 |  | ethFlagi, ethFlagiTxt |
-| `ethFlWpisy` | 6821 |  | rdzen 0 |  | ethFlagi |
-| `ethInit` | 235 |  | rdzen 0 |  | ethUp, ethTxt, ethLaczeTxt, ethLaczeTxt1, ethFlagi, ethService, ethZapasService, ethStraz … (+2) |
-| `ethLaczeSur` | 6719 |  | rdzen 0 |  | ethLaczeTxt, ethLaczeTxt1 |
-| `ethMacB` | 190 |  | rdzen 0 |  | ethMacUstaw, handleSettingsGet, ethStart |
-| `ethMacOk` | 190 |  | rdzen 0 |  | ethMacUstaw, handleSettingsGet |
-| `ethPingOdp` | 6978 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | ethPingCb, ethPing |
-| `ethPingSeq` | 6979 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | ethPingCb, ethPing |
-| `ethWyl` | 236 |  | rdzen 0 |  | ethUp, ethService, ethStraz |
-| `hello` | 3516 |  | rdzen 0 |  | setup |
-| `hostN` | 4328 |  | rdzen 0 |  | hostUstaw, startWifi, ethStart |
-| `lastStaTry` | 136 |  | rdzen 0 |  | startWifi, wifiService |
-| `ledSt` | 4543 |  | rdzen 0 |  | ledService, wifiOff |
-| `mailBlad` | 574 |  | rdzen 0 |  | mailStraz, b64Flush, mailWyslij |
-| `mailHttpMs` | 579 |  | rdzen 0 |  | mailHttp |
-| `mailHttpStart` | 579 |  | rdzen 0 |  | authOk, mailService |
-| `mailHttpWl` | 577 |  | rdzen 0 |  | authOk, mailHttp, mailService |
-| `mailLoraMs` | 5860 |  | rdzen 0 |  | mailService |
-| `mailOdlozMs` | 6227 |  | rdzen 0 |  | mailService |
-| `mailOdrz` | 578 |  | rdzen 0 |  | authOk, mailService |
-| `mailOnJest` | 820 |  | rdzen 0 |  | loadSettings |
-| `mailPelnyMs` | 5871 |  | rdzen 0 |  | mailOkresMinal, mailWyslij, mailService |
-| `mailPelnyT` | 5871 |  | rdzen 0 |  | mailWczytaj, mailZapiszStan, mailOkresMinal, mailWyslij |
-| `mailPostepMs` | 575 |  | rdzen 0 |  | mailStraz, mailWyslij |
-| `mailProbaMs` | 5860 |  | rdzen 0 |  | mailWznow, mailService |
-| `mailStanOk` | 5873 |  | rdzen 0 |  | mailZapiszStan, setup |
-| `mailStartMs` | 4682 |  | rdzen 0 |  | logFlashService, mailService |
-| `mailStartPlan` | 4684 |  | rdzen 0 |  | logFlashService, mailService |
-| `mailSzybB` | 5862 |  | rdzen 0 |  | mailSzacunek, mailWyslij |
-| `mailTeraz` | 5858 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | mailService, setup, loraCmdService |
-| `mailWysylkaMs` | 575 |  | rdzen 0 |  | mailStraz, mailWyslij |
-| `mailZLory` | 5859 |  | rdzen 0 |  | mailService, setup, loraCmdService |
-| `mbBledy` | 5647 |  | rdzen 0 |  | modbusService |
-| `mbDef` | 5646 |  | rdzen 0 |  | mbTxt, mbTelemetria, modbusService |
-| `mbMs` | 5647 |  | rdzen 0 |  | mbSwiezy, modbusService, termService |
-| `mbVal` | 5647 |  | rdzen 0 |  | mbTxt, mbTelemetria, modbusService, termService |
-| `mbZgl` | 5647 |  | rdzen 0 |  | modbusService |
-| `mqBlad` | 5494 |  | rdzen 0 |  | mqRozlacz, mqPolacz, mqttService, mqttTxt |
-| `mqCl` | 5491 |  | rdzen 0 |  | mqWyslij, mqRozlacz, mqPolacz, mqttService |
-| `mqHost` | 5494 |  | rdzen 0 |  | mqRozlacz, mqPolacz, mqttService, mqttTxt |
-| `mqOdbMs` | 5492 |  | rdzen 0 |  | mqPolacz, mqttService |
-| `mqOdstep` | 5492 |  | rdzen 0 |  | mqWznow, mqttService, mqttTxt |
-| `mqPingMs` | 5492 |  | rdzen 0 |  | mqPolacz, mqttService |
-| `mqPlain` | 5491 |  | rdzen 0 |  | mqPolacz |
-| `mqPol` | 5492 |  | rdzen 0 |  | mqRozlacz, mqPolacz, mqttService, mqttTxt |
-| `mqPomin` | 5493 |  | rdzen 0 |  | mqRozlacz, mqttService |
-| `mqPort` | 5494 |  | rdzen 0 |  | mqPolacz, mqttService |
-| `mqProbaMs` | 5492 |  | rdzen 0 |  | mqWznow, mqttService, mqttTxt |
-| `mqRx` | 5493 |  | rdzen 0 |  | mqttService |
-| `mqRxN` | 5493 |  | rdzen 0 |  | mqRozlacz, mqttService |
-| `mqTematy` | 5494 |  | rdzen 0 |  | mqPolacz |
-| `mqTls` | 5491 |  | rdzen 0 |  | mqPolacz |
-| `mqUzSeq` | 5492 |  | rdzen 0 |  | mqttService |
-| `mqWDol` | 461 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | mqOdebrany, mqttTxt |
-| `mqWGore` | 461 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | mqttService, mqttTxt |
-| `netBrak` | 5446 |  | rdzen 0 |  | netDostep, netProblem, internetService, netTxt |
-| `netBrakOd` | 5446 |  | rdzen 0 |  | netProblem, internetService, netTxt |
-| `netKrok` | 5446 |  | rdzen 0 |  | netProblem, internetService |
-| `netNastMs` | 5446 |  | rdzen 0 |  | netProblem, internetService |
-| `netOstTestMs` | 5446 |  | rdzen 0 |  | netTestTeraz, netProblem |
-| `netTestOpis` | 5447 |  | rdzen 0 |  | netTestTeraz, netProblem, internetService, httpOpen |
-| `pendingFlashAt` | 310 |  | rdzen 0 |  | pmFwOp, loraCmdService, netUpdate, netService |
-| `pewnyCo` | 309 |  | rdzen 0 |  | loraCmdService, netService |
-| `PICO_VER` | 544 |  | rdzen 0 |  | handleRoot, setup |
-| `picoRebootAt` | 551 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | handleFwEnd, handleSettingsPost, setup, pmFwOp, pmBusy, loop, loraCmdService, netUpdate |
-| `picoRebootFw` | 552 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | handleFwEnd, pmFwOp, netUpdate |
-| `picoUpdBoot` | 821 |  | rdzen 0 |  | setup, usbBootFixService |
-| `pkgMode` | 432 |  | rdzen 0 |  | handleStatus, loadPkgMode |
-| `pklSwiezy` | 2252 |  | rdzen 0 |  | pakietLista, setup |
-| `plDev` | 2122 |  | rdzen 0 |  | plytkaWczytaj, plytkaZapisz, plytkaService, wezelZapomnij |
-| `pmBtnUsed` | 499 |  | rdzen 0 |  | checkBootselReset, pmBootselOff |
-| `pmByPin` | 505 |  | rdzen 0 |  | setup, pmEarlyBoot, pmService |
-| `pmByTimer` | 505 |  | rdzen 0 |  | setup, pmEarlyBoot, pmService |
-| `pmCycle` | 506 |  | rdzen 0 |  | pmEarlyBoot, pmLoadState, pmGoSleep, pmService |
-| `pmDeadline` | 497 |  | rdzen 0 |  | setup, pmBootselOff, pmService, pmExtend, pmStatus, loraCmdService |
-| `pmDiagRst` | 507 |  | rdzen 0 |  | pmEarlyBoot, pmLoadState |
-| `pmDiagScr` | 507 |  | rdzen 0 |  | pmEarlyBoot, pmLoadState |
-| `pmDiagWhy` | 507 |  | rdzen 0 |  | pmEarlyBoot, pmLoadState |
-| `pmPlanSec` | 506 |  | rdzen 0 |  | pmEarlyBoot, pmLoadState, pmService |
-| `pmSleepAt` | 498 |  | rdzen 0 |  | setup, pmBootselOff, pmService, loraCmdService |
-| `pmSleptMs` | 506 |  | rdzen 0 |  | pmEarlyBoot, pmLoadState, pmService |
-| `podpisPowod` | 3644 |  | rdzen 0 |  | podpisOk, tokenOk, authOk |
-| `proby` | 3521 |  | rdzen 0 |  | probaDla, blokadaSek, zlaProba, dobraProba |
-| `pulCs` | 685 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | ethStart, pulRd, pulapkaZapisz |
-| `pulIrqPin` | 685 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | ethStart, pulapkaZapisz |
-| `pulMod` | 685 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | ethStart, pulRd, pulapkaZapisz |
-| `server` | 597 |  | rdzen 0 |  | c0Strona, sendGz, handleRoot, handleStatus, handleLog, handlePicoLog, handleDownloadPico, handleDownload … (+33) |
-| `sesje` | 3514 |  | rdzen 0 |  | sesjeKasuj, sesjeZapiszRestart, sesjePrzywroc, licOk, podpisOk, sesjaZCiastka, tokenOk, setup |
-| `staActive` | 316 |  | rdzen 0 |  | handleStatus, ipDozwolone, netTestTeraz, mqttService, mailStraz, mailWyslij, startWifi, wifiOff … (+8) |
-| `staFails` | 137 |  | rdzen 0 |  | startWifi, wifiService, loraCmdService |
-| `strazKopia` | 684 |  | rdzen 0 |  | setup, strazSnapshot, strazPokaz, hfPokaz, pulPokaz, strazIrqNazwa |
-| `strazKopiaOk` | 684 |  | rdzen 0 |  | setup, strazSnapshot, strazPokaz, strazIrqNazwa |
-| `sumChunks` | 3501 |  | rdzen 0 |  | handleFwChunkDone |
-| `sumRxMs` | 3501 |  | rdzen 0 |  | handleFwChunkDone |
-| `sumWrMs` | 3501 |  | rdzen 0 |  | handleFwChunkDone |
-| `termOdczytOk` | 5807 |  | rdzen 0 |  | termTxt, termService |
-| `termStan` | 5807 |  | rdzen 0 |  | termTxt, termService |
-| `termT` | 5807 |  | rdzen 0 |  | termTxt, termService |
-| `termZmMs` | 5807 |  | rdzen 0 |  | termService |
-| `updReq` | 309 |  | rdzen 0 |  | loraCmdService, netService |
-| `upFile` | 3500 |  | rdzen 0 |  | handleFwBegin, handleFwChunkDone, handleFwEnd, loop |
-| `upIp` | 415 |  | rdzen 0 |  | handleFwBegin, handleFwChunkDone, handleFwEnd, loop |
-| `upLastMs` | 418 |  | rdzen 0 |  | needAuth, handleFwBegin, handleFwChunkDone, ethStraz, loop |
-| `upNext` | 419 |  | rdzen 0 |  | handleStatus, needAuth, handleFwBegin, handleFwChunkDone, handleFwEnd |
-| `upTotal` | 419 |  | rdzen 0 |  | handleStatus, needAuth, handleFwBegin, handleFwChunkDone, handleFwEnd |
-| `upTotalCrc` | 419 |  | rdzen 0 |  | handleFwBegin, handleFwEnd |
-| `upTresc` | 416 |  | rdzen 0 |  | handleFwBegin, handleFwEnd |
-| `ustPrzeniesione` | 4098 |  | rdzen 0 |  | loadSettings, setup |
-| `vsysLast` | 3324 |  | rdzen 0 |  | vsysTxt, vsysService |
-| `vsysLastMs` | 3325 |  | rdzen 0 |  | vsysService |
-| `vsysStart` | 3324 |  | rdzen 0 |  | vsysService |
-| `vsysWarnMs` | 3325 |  | rdzen 0 |  | vsysService |
-| `wezelOkJest` | 819 |  | rdzen 0 |  | loadSettings |
-| `wifiReq` | 135 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | wifiService, ethZapasService, setup, loraCmdService |
-| `wifiState` | 134 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | handleStatus, ipDozwolone, ledService, wifiService, ethZapasService, setup, apAktywne, loop … (+3) |
-| `wifiZapas` | 237 |  | rdzen 0 |  | ethZapasService, setup |
-| `xfAwaryjnie` | 560 |  | rdzen 0 |  | xfTestReczny, xfTxt, setup |
-| `xfFb` | 5089 |  | rdzen 0 |  | xfTestRW |
-| `xfId` | 448 |  | rdzen 0 |  | xfCzytajId, xfIdOk, xfWykryj |
-| `xfLa` | 5089 |  | rdzen 0 |  | xfMontuj |
-| `xfLc` | 5088 |  | rdzen 0 |  | xfMontuj, xfFormatuj |
-| `xfLfs` | 5088 |  | rdzen 0 |  | xfWykryj, xfMontuj, xfFormatuj, xfTestRW, xfUruchom, xfUstaw, xfUzService |
-| `xfLfsOn` | 5087 |  | rdzen 0 |  | xfWykryj, xfFormatuj, xfOtworzPlik, xfUruchom, xfUstaw |
-| `xfMtx` | 5029 |  | rdzen 0 |  | c1Blokada |
-| `xfNazwa` | 448 |  | rdzen 0 |  | handleFwBegin, handleFwEnd, xfWykryj, xfUruchom, xfTxt |
-| `xfOff` | 5023 |  | rdzen 0 |  | xfPioStop, xfPioStart, xfXfer |
-| `xfOk` | 448 |  | rdzen 0 |  | handleSettingsPost, xfWykryj, xfUruchom, xfUstaw, xfTestReczny, xfTxt |
-| `xfPb` | 5089 |  | rdzen 0 |  | xfMontuj |
-| `xfPio` | 5023 |  | rdzen 0 |  | xfZegarMHz, xfPioStop, xfPioStart, xfXfer |
-| `xfRb` | 5089 |  | rdzen 0 |  | xfMontuj |
-| `xfRozm` | 448 |  | rdzen 0 |  | handleFwBegin, xfWykryj, xfMontuj, xfUruchom, xfUzService, xfTxt, netDownload |
-| `xfSm` | 5023 |  | rdzen 0 |  | xfZegarMHz, xfPioStop, xfPioStart, xfXfer |
-| `xfUz` | 5424 |  | rdzen 0 |  | xfUzService, xfTxt |
-| `xfUzMs` | 5424 |  | rdzen 0 |  | xfUzService, xfTxt |
-| `zasBlok` | 8305 |  | rdzen 0 |  | zasobyTxt, zasobyService |
-| `zasBlokMin` | 8305 |  | rdzen 0 |  | zasobyTxt, zasobyService |
-| `zasIle` | 8317 |  | rdzen 0 |  | obciazenieTxt, zasobyTxt, zasOstrzez |
-| `zasNp` | 8300 |  | rdzen 0 |  | zasobyService |
-| `zasOstrz` | 8301 |  | rdzen 0 |  | zasOstrzez |
-| `zasProbki` | 8300 |  | rdzen 0 |  | zasobyService |
-| `zasRam10` | 8299 |  | rdzen 0 |  | zasobyTxt, zasobyService |
-| `zasRek` | 8298 |  | rdzen 0 |  | obciazenieTxt, zasobyTxt, zasobyService |
-| `zipOff` | 6049 |  | rdzen 0 |  | zipU16, zipU32, mailZip |
-| `ackErr` | 434 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiFrame, sendConfig |
-| `ackId` | 433 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiFrame, sendConfig |
-| `apiConfigDone` | 479 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiFrame, apiConnect, apiProbe |
-| `apiFrames` | 480 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiFrame, apiConnect, sendConfig, apiProbe |
-| `apiMode` | 441 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiSendText, apiStalaService, logApiService, cfgFail, apiConnect, apiWaitReboot, loraQService, bootReportService … (+4) |
-| `apiStala` | 439 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | usbWriteAll, apiSendText, apiStalaService, logApiService, mqDolService, heltecText |
-| `apiStalaProba` | 1536 |  | rdzen 1 |  | apiStalaService, loop1 |
-| `brDrop` | 262 |  | rdzen 1 |  | brDoWezla |
-| `brHdr` | 262 |  | rdzen 1 |  | brDoWezla |
-| `brRest` | 262 |  | rdzen 1 |  | brDoWezla |
-| `cdcIdx` | 748 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | startSeq, runSeq, tuh_cdc_mount_cb, tuh_cdc_umount_cb, restartUsbHost, setLinesBlocking, usbWriteAll, espRecv … (+17) |
-| `chPskLen` | 454 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiFrame, chSecure |
-| `etapProba` | 535 |  | rdzen 1 |  | flashPackage, loop1 |
-| `flRuszony` | 1078 |  | rdzen 1 |  | flashFail, flashPackage |
-| `flWBoot` | 1077 |  | rdzen 1 |  | flashFail, flashPackage |
-| `lastRxMs` | 483 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiWaitReboot, waitNodeBoot, nodeAliveAfter, nodeWatchService, pmNodeCheck, loop1, usbStallService, readHeltec |
-| `loraQPrzedFlash` | 299 |  | rdzen 1 |  | apiSendText, loraQService, loop1 |
-| `nextAt` | 754 |  | rdzen 1 |  | startSeq, runSeq |
-| `nodeBootSeen` | 482 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | runSeqBlocking, apiWaitReboot, waitNodeBoot, rstPulse, heltecText |
-| `nodeRstUsun` | 627 |  | rdzen 1 |  | loop1 |
-| `rstPulseAt` | 8746 |  | rdzen 1 |  | nodeRecover |
-| `rxEsc` | 960 |  | rdzen 1 |  | espParserReset, espRecv |
-| `rxFrame` | 958 |  | rdzen 1 |  | espRecv |
-| `rxIn` | 960 |  | rdzen 1 |  | espParserReset, espRecv |
-| `rxLen` | 959 |  | rdzen 1 |  | espParserReset, espRecv |
-| `secKlucz` | 453 |  | rdzen 1 |  | apiFrame, logApiService |
-| `secLen` | 453 |  | rdzen 1 |  | apiFrame, logApiService |
-| `secManaged` | 453 |  | rdzen 1 |  | apiFrame, logApiService |
-| `secRaw` | 453 |  | rdzen 1 |  | apiFrame, logApiService |
-| `secStan` | 453 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiFrame, apiStalaService, logApiService |
-| `sentAt` | 754 |  | rdzen 1 |  | runSeq |
-| `seqLen` | 752 |  | rdzen 1 |  | startSeq, runSeq |
-| `seqPos` | 752 |  | rdzen 1 |  | startSeq, runSeq |
-| `SerialHost` | 596 |  | rdzen 1 |  | tuh_cdc_mount_cb, tuh_cdc_umount_cb, drainUsb, espRecv, setup1, readHeltec |
-| `strazC1On` | 688 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | setup1, loop1 |
-| `txtCh` | 140 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | parseCmdLine |
-| `txtFrom` | 140 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | parseCmdLine |
-| `txtId` | 140 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | parseCmdLine |
-| `txtMsgMs` | 9412 |  | rdzen 1 |  | parseCmdLine |
-| `usbBaner` | 485 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | heltecText, usbStallService |
-| `usbEntryMs` | 484 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | heltecText, usbStallService |
-| `usbEvFlag` | 783 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | tuh_mount_cb, tuh_umount_cb, tuh_cdc_mount_cb, tuh_cdc_umount_cb, loop1 |
-| `USBHost` | 595 |  | rdzen 1 |  | usbWait, setLinesBlocking, usbWriteAll, espRecv, apiPump, setup1, loop1 |
-| `usbLastPid` | 784 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | tuh_mount_cb, loop1 |
-| `usbLastVid` | 784 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | tuh_mount_cb, loop1 |
-| `usbRomMs` | 484 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | heltecText, usbStallService |
-| `usbSpinMaska` | 830 |  | rdzen 1 |  | usbSpinZwolnij, usbSpinKoniec |
-| `usbSpinPrzed` | 846 |  | rdzen 1 |  | usbSpinStart, usbSpinKoniec |
-| `wnbOdRazu` | 482 |  | rdzen 1 |  | apiWaitReboot, waitNodeBoot |
-| `xferBusy` | 753 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | xferDone, startSeq, runSeq, tuh_cdc_umount_cb, setLinesBlocking, setup1, loop1 |
-| `core1_separate_stack` | 7187 |  | nieuzywana |  |  |
-| `xfMtxOk` | 5029 | tak | nieuzywana |  |  |
+| `apiNodeNum` | 482 | tak | wspolna |  | kopiaDodaj, apiFrame, logApiService, apiConnect, awPinWyslij, kopiaPrzywrocC1, apiWaitReboot, sendConfig … (+6) |
+| `apiOstMs` | 685 | tak | wspolna |  | apiFrame, swService |
+| `apiReg` | 718 | tak | wspolna |  | apiFrame, naprawaService |
+| `apiRegMs` | 718 | tak | wspolna |  | apiFrame, naprawaService |
+| `apiStala` | 479 | tak | wspolna |  | usbWriteAll, apiSendText, apiStalaService, logApiService, sondaCisza, mqDolService, kopiaService1, kpReakcja … (+2) |
+| `awEtap` | 677 | tak | wspolna |  | awTrwa, naprStanTxt, awZapisz, awEtapNa, awTxt, awStop, awService |
+| `awLan` | 679 | tak | wspolna |  | awTik, awKoniec, awService |
+| `awLanCrash` | 679 | tak | wspolna |  | awTik, awKoniec, awService, heltecText |
+| `awPin` | 680 | tak | wspolna |  | awPinWyslij, awService |
+| `awPustyIle` | 679 | tak | wspolna |  | awKoniec, awService, heltecText |
+| `awTikIle` | 678 | tak | wspolna |  | awTik, naprOcenaStart, naprOcenaService, awEtapNa, awSprawdz, awService |
+| `awTikMs` | 678 | tak | wspolna |  | awTik, kopiaService1, kpReakcja, awSprawdz, awService, swService, heltecText |
+| `awZglos` | 679 | tak | wspolna |  | awKoniec, awService, loop1 |
+| `bootBuf` | 657 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | bootAppend, logFlashService, heltecText |
+| `bootLen` | 657 | tak | wspolna |  | bootAppend, logFlashService, heltecText |
+| `bootMesh` | 661 | tak | wspolna |  | logFlashService, heltecText |
+| `bootReportWanted` | 343 | tak | wspolna |  | bootReportService, setup |
+| `bootRom` | 660 | tak | wspolna |  | logFlashService, heltecText |
+| `bootStan` | 658 | tak | wspolna |  | flashCzeka, bootAppend, handleStatus, logFlashService, handleDownloadBoot, dostService, stanTxt, heltecText |
+| `bootStartMs` | 659 | tak | wspolna |  | flashCzeka, apiStalaService, logApiService, logFlashService, heltecText |
+| `brActive` | 294 | tak | wspolna |  | tuh_cdc_umount_cb, apiStalaService, logApiService, apiConnect, configFromPackage, flashPackage, flushLogToFlashImpl, logFlashService … (+25) |
+| `brDown` | 278 |  | wspolna | kolejka miedzy rdzeniami (Ring) | bridgeService, wspService, readHeltec |
+| `brKoniecApi` | 296 | tak | wspolna |  | apiStalaService, brRozlacz, loop1 |
+| `brKoniecMs` | 295 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | logFlashService, brRozlacz, dostZmianaKoniec, legalnyMs |
+| `brLost` | 298 | tak | wspolna |  | brRozlacz, bridgeService, readHeltec |
+| `brMqPom` | 301 | tak | wspolna |  | brDoWezla, brRozlacz, bridgeService |
+| `brPelny` | 301 | tak | wspolna |  | brRozlacz, bridgeService, readHeltec |
+| `brRamekUp` | 301 | tak | wspolna |  | brDoWezla, brRozlacz, bridgeService |
+| `brRebootMs` | 303 | tak | wspolna |  | bridgeService, loop1, heltecText |
+| `brSt` | 300 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | brDoWezla, bridgeService, loop1 |
+| `brUp` | 278 |  | wspolna | kolejka miedzy rdzeniami (Ring) | bridgeService, wspService, loop1 |
+| `brWezRst` | 302 | tak | wspolna |  | tuh_cdc_umount_cb, logFlashService, checkBootselReset, bridgeService, wspService, heltecText |
+| `c1FwOst` | 4068 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | cfgZRdzenia1, cfgZRdzenia1Usluga |
+| `c1FwReq` | 4068 | tak | wspolna |  | cfgZRdzenia1, cfgZRdzenia1Usluga |
+| `c1Obr` | 284 | tak | wspolna |  | wspService, loop1 |
+| `c1OkReq` | 4068 | tak | wspolna |  | cfgZRdzenia1, cfgZRdzenia1Usluga |
+| `c1Restart` | 446 | tak | wspolna |  | core1Check, setup1 |
+| `c1StartMs` | 447 | tak | wspolna |  | restartUsbHost, usbPowrotService, setup1, loop1 |
+| `cdcIdx` | 936 | tak | wspolna |  | startSeq, runSeq, tuh_cdc_mount_cb, tuh_cdc_umount_cb, restartUsbHost, setLinesBlocking, sondaDtr, drainUsb … (+28) |
+| `cfg` | 129 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | ethMacUstaw, ruchDodaj, maskPryw, logText, apiFrame, noteNodeInfo, chSecure, apiSendText … (+141) |
+| `chDown` | 498 | tak | wspolna |  | apiFrame, mqPolacz |
+| `chNazwa` | 498 |  | wspolna | wspolna bez volatile - pod muteksem | apiFrame, mqPolacz |
+| `chunkBuf` | 292 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | kopiaDodaj, kopiaPrzywrocC1, handleFwChunkData, chunkShaOk, handleFwChunkDone, handleFwEnd, flushLogToFlashImpl, handleDownloadFlash … (+7) |
+| `cmdBuf` | 340 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | loraCmd, loraCmdService |
+| `cmdFrom` | 340 | tak | wspolna |  | loraCmd, loraCmdService |
+| `cmdPending` | 340 | tak | wspolna |  | loraCmd, loraCmdService |
+| `core1Beat` | 443 | tak | wspolna |  | c1Cichy, usbWait, setLinesBlocking, usbWriteAll, espRecv, apiPump, pkgCrcPlik, setup … (+4) |
+| `core1Parked` | 544 | tak | wspolna |  | pmGoSleep, pmCore1Park, core1Check |
+| `dAdmLokMs` | 8869 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | dostService, legalnyMs |
+| `dAdmOkMs` | 8869 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | dostPrzyjmij, dostZmianaKoniec, dostService, legalnyMs |
+| `dBleAuthMs` | 8869 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | dostZmianaKoniec, dostService, legalnyMs |
+| `dlKrokiTrwa` | 763 | tak | wspolna |  | flashCzeka, stanTxt, zasobyService, dlKroki |
+| `dostQ` | 8709 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | dostPush, dostService |
+| `dostR` | 8709 | tak | wspolna |  | dostPush, dostService |
+| `dostW` | 8709 | tak | wspolna |  | dostPush, dostService |
+| `dOstZmMs` | 8872 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | dostZmianaKoniec, rytmNadanie, legalnyMs, kopiaZapisz0 |
+| `dOstZmZr` | 8872 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | dostZmianaKoniec, rytmNadanie, legalnyMs, kopiaZapisz0 |
+| `dSekcje` | 671 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | dostLinia, dostZmianaKoniec |
+| `dSekcjeMs` | 671 | tak | wspolna |  | dostLinia, dostZmianaKoniec, kopiaService1 |
+| `dWifiMs` | 8869 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | dostZmianaKoniec, dostService, legalnyMs |
+| `etapPkgOk` | 579 | tak | wspolna |  | setup, loop1 |
+| `etapStart` | 579 | tak | wspolna |  | setup, loop1 |
+| `etapStartCzas` | 579 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | setup, loop1 |
+| `etapStartProba` | 579 | tak | wspolna |  | setup, loop1 |
+| `etapStartTryb` | 579 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | setup, loop1 |
+| `fabrKandMs` | 718 | tak | wspolna |  | naprawaService, heltecText |
+| `fabrTrwa` | 672 | tak | wspolna |  | obronaWstrzymana, configFromPackage, heltecText |
+| `flBezCfg` | 441 | tak | wspolna |  | etapZapisz, pakietAkcjaK, flashPackage, handleFwFlash, loop1, netService |
+| `flogLastMs` | 4540 |  | wspolna | wspolna bez volatile - pod muteksem | flushLogToFlashImpl, logFlashService |
+| `flogSaved` | 4540 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | flushLogToFlashImpl, logFlashService, brRozlacz |
+| `flTylkoApp` | 440 | tak | wspolna |  | etapZapisz, noteNodeInfo, pakietAkcjaK, flashPackage, handleFwFlash, loop1, netService |
+| `flTylkoOta` | 439 | tak | wspolna |  | noteNodeInfo, pakietAkcjaK, flashPackage, handleFwFlash, loop1, netService |
+| `flushMtx` | 4686 |  | wspolna |  | flushLogToFlash |
+| `fsReady` | 551 | tak | wspolna |  | plytkaService, handleDownloadPico, nlPrzelacz, flushLogToFlashImpl, zdFlushPub, syslogService, logFlashService, handleDownloadFlash … (+11) |
+| `fwMsg` | 454 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | fwSet, configFromPackage, pakietUsun, pakietAkcjaK, flashPackage, handleStatus, handleFwBegin, handleFwEnd … (+8) |
+| `fwPct` | 453 | tak | wspolna |  | fwSet, flashFail, cfgFail, apiConnect, sendConfig, pakietUsun, pakietAkcjaK, flashPackage … (+9) |
+| `fwState` | 452 | tak | wspolna |  | usbWriteAll, flashFail, lfsZajety, pkgSlot1Uzupelnij, apiSendText, apiStalaService, logApiService, cfgFail … (+63) |
+| `heltecMounted` | 648 | tak | wspolna |  | tuh_cdc_mount_cb, tuh_cdc_umount_cb, restartUsbHost, apiStalaService, logApiService, bootReportService, pakietAkcjaK, flashPackage … (+30) |
+| `kopiaIle` | 1520 | tak | wspolna |  | kopiaDodaj, kopiaService1, kopiaZapisz0 |
+| `kopiaN` | 1520 | tak | wspolna |  | kopiaDodaj, kopiaService1, kopiaZapisz0 |
+| `kopiaStan` | 1520 | tak | wspolna |  | kopiaService1, kopiaZapisz0 |
+| `kopiaWymus` | 1520 | tak | wspolna |  | setup, kopiaService1 |
+| `kpIle` | 689 | tak | wspolna |  | kopiaPrzywrocC1, wspService |
+| `kpKoniec` | 689 | tak | wspolna |  | kopiaPrzywrocC1, wspService |
+| `kpN` | 689 | tak | wspolna |  | kopiaPrzywrocC1, kopiaPrzywrocStart, kpReakcja |
+| `kpRestMs` | 700 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | legalnyMs, kopiaZapisz0, kopiaPrzywrocStart |
+| `kpWynik` | 689 | tak | wspolna |  | kopiaPrzywrocC1, kopiaPrzywrocStart, wspService |
+| `lastApiUse` | 528 | tak | wspolna |  | apiAgoSec, apiConnect, brRozlacz, kopiaService1, apiProbe, nodeWatchService, naprOdliczTxt, loop1 |
+| `lastRxMs` | 523 | tak | wspolna |  | otaCiszaOk, apiWaitReboot, waitNodeBoot, ciszaService, naprTrwaService, rxService, naprUzbrService, kopiaService1 … (+9) |
+| `lcIdx` | 409 | tak | wspolna |  | queueLora, loraCmdService |
+| `logBuf` | 645 |  | wspolna | wspolna bez volatile - pod muteksem | logAppend, logSince, handleDownload, flushLogToFlashImpl, ruchCzytaj, mailRam |
+| `logHead` | 646 |  | wspolna | wspolna bez volatile - pod muteksem | logAppend, logSince, handleDownload, flushLogToFlashImpl, ruchCzytaj, mailRam |
+| `logMtx` | 651 |  | wspolna |  | logLock, logAppend, logText, logSince, picoLogSnapshot, handleDownload, zdFlush, flushLogToFlashImpl … (+8) |
+| `logNodeNum` | 521 | tak | wspolna |  | runSeqBlocking, apiFrame, apiWaitReboot, waitNodeBoot, sendConfig, handleInfo, krtTxt, loraAdres … (+4) |
+| `logTotal` | 653 | tak | wspolna |  | logAppend, logSince, handleDownload, flushLogToFlashImpl, logFlashService, ruchCzytaj, ruchService, mailRam … (+1) |
+| `logWrapped` | 647 |  | wspolna | wspolna bez volatile - pod muteksem | logAppend, logSince, handleDownload, flushLogToFlashImpl, ruchCzytaj, mailRam |
+| `loraPreset` | 499 | tak | wspolna |  | apiFrame, mqPolacz |
+| `loraQ` | 336 |  | wspolna | wspolna bez volatile - pod muteksem | queueLora, loraQService, loop1 |
+| `loraQMtx` | 338 |  | wspolna |  | queueLora, loraQService, handleSettingsPost, c1Blokada, loop1, loraCmdService |
+| `loraQn` | 336 | tak | wspolna |  | queueLora, loraQService, pmService, loop1, netService |
+| `loraUsePreset` | 499 | tak | wspolna |  | apiFrame, mqPolacz |
+| `lst` | 698 | tak | wspolna |  | lstParsuj, ruchService, kpReakcja |
+| `mailNr` | 4534 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlUsunNajstarszy, nlPrzelacz, mailWczytaj, mailZapiszStan, nlUsunWszystkie, mailWyslij, wezelZapomnij, mailNiewyslane … (+2) |
+| `MalyFS` | 73 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | fsP, handleStatus, ustawUsun, setup |
+| `malyOk` | 74 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | fsP, handleStatus, handleFwBegin, handleFwChunkDone, handleInfo, loadSettings, saveSettings, zdFlush … (+2) |
+| `mbTx` | 5825 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | mbTelemetria, mbTxService |
+| `mqDn` | 500 |  | wspolna | wspolna bez volatile - pod muteksem | mqOdebrany, mqDolService |
+| `mqDnN` | 500 |  | wspolna | wspolna bez volatile - pod muteksem | mqOdebrany, mqDolService |
+| `mqMtx` | 502 |  | wspolna |  | apiFrame, mqOdebrany, mqPolacz, mqttService, mqDolService, c1Blokada |
+| `mqUp` | 500 |  | wspolna | wspolna bez volatile - pod muteksem | apiFrame, mqttService |
+| `mqUpN` | 500 |  | wspolna | wspolna bez volatile - pod muteksem | apiFrame, mqttService |
+| `mqUtrac` | 501 | tak | wspolna |  | mqDodaj, mqttTxt, mqDolService |
+| `mqWez` | 497 |  | wspolna | wspolna bez volatile - pod muteksem | apiFrame, mqttService |
+| `mqWezSeq` | 497 | tak | wspolna |  | apiFrame, mqttService |
+| `mtLogMs` | 685 | tak | wspolna |  | swService, heltecText |
+| `napr` | 8562 |  | wspolna | wspolna bez volatile - pod muteksem | naprawaZapis, naprawyTxt |
+| `naprBootWgr` | 748 | tak | wspolna |  | wzService, naprawaService, heltecText |
+| `naprCrashI` | 745 | tak | wspolna |  | nTrStart, naprOcenaStart, naprOcenaService, naprTrwaService, naprawaService, heltecText |
+| `naprCrashT` | 745 | tak | wspolna |  | naprawaService, heltecText |
+| `naprFabrRodz` | 747 | tak | wspolna |  | naprTrwaService, naprawaService, heltecText |
+| `naprI` | 8562 |  | wspolna | wspolna bez volatile - pod muteksem | naprawaZapis, naprawyTxt |
+| `naprMtx` | 8567 |  | wspolna |  | naprawaZapis, naprawyTxt |
+| `naprN` | 8562 |  | wspolna | wspolna bez volatile - pod muteksem | naprawaZapis, naprawyTxt |
+| `naprObs` | 8563 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | naprawaZapis, stanTxt |
+| `naprOstOk` | 8565 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | naprawaZapis, stanTxt |
+| `naprOstOkMs` | 8565 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | naprawaZapis, stanTxt |
+| `naprPustyMs` | 749 | tak | wspolna |  | naprOcenaStart, naprOcenaService, naprawaService, heltecText |
+| `naprRadioI` | 752 | tak | wspolna |  | nTrStart, naprOcenaStart, naprOcenaService, naprTrwaService, naprawaService, heltecText |
+| `naprRestI` | 741 | tak | wspolna |  | rstPolicz, nTrStart, naprOcenaStart, naprOcenaService, naprTrwaService, naprUzbrService, naprawaService |
+| `naprRestT` | 741 | tak | wspolna |  | rstPolicz, naprawaService |
+| `naprStrazNic` | 750 | tak | wspolna |  | naprOcenaStart, naprOcenaService, naprawaService, nodeRecover |
+| `naprZnikI` | 751 | tak | wspolna |  | naprawaService, loop1 |
+| `naprZnikT` | 751 | tak | wspolna |  | naprawaService, loop1 |
+| `naprZrob` | 8563 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | naprawaZapis, stanTxt |
+| `nlBytes` | 4530 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlRozmiar, nlInit, nlUsunNajstarszy, nlPrzelacz, logZwolnij, flushLogToFlashImpl, logiFlashTxt, miejsceNaPakiet … (+4) |
+| `nlDelta` | 4559 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlKalibruj, nlWolneSzac, nlUsunNajstarszy, flushLogToFlashImpl |
+| `nlFirst` | 4530 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlInit, nlUsunNajstarszy, nlPrzelacz, logZwolnij, flushLogToFlashImpl, pobrZakres, handleDownloadFlash, mailWczytaj … (+7) |
+| `nlFs` | 4523 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlRezerwa, nlInit, nlWolne, nlUsunNajstarszy, nlPrzelacz, logZwolnij, flushLogToFlashImpl, handleDownloadFlash … (+10) |
+| `nlGzSesja` | 4539 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | flushLogToFlashImpl, logiFlashTxt |
+| `nlKalGen` | 4559 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlKalibruj, netService |
+| `nlKalMs` | 4559 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlKalibruj, netService |
+| `nlKalOk` | 4559 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlKalibruj, nlWolneSzac, nlPrzelacz, xfUzService, netService |
+| `nlKalWolne` | 4559 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlKalibruj, nlWolneSzac |
+| `nlNext` | 4530 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nlInit, nlPrzelacz, logZwolnij, flushLogToFlashImpl, pobrZakres, handleDownloadFlash, mailWczytaj, nlUsunWszystkie … (+6) |
+| `nlRawSesja` | 4539 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | flushLogToFlashImpl, logiFlashTxt |
+| `nodeDev` | 491 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | apiFrame, plytkaService, wezelZapomnij |
+| `nodeEnv` | 491 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | apiFrame, plytkaTxt, plytkaService, plytkaOk, flashPackage, handleStatus, wezelZapomnij, stanTxt |
+| `nodeFw` | 341 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | apiFrame, loraQService, pakietAkcjaK, flashPackage, handleInfo, mailWyslij, wezelZapomnij, werService … (+5) |
+| `nodeHw` | 490 | tak | wspolna |  | apiFrame, plytkaTxt, plytkaService, plytkaOk, handleStatus, wezelZapomnij, kopiaZapisz0, kopiaUzyt |
+| `nodeLines` | 650 | tak | wspolna |  | wezelOkService, usbPowrotService, loop1, heltecText |
+| `nodeLong` | 341 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | apiFrame, bootReportService, handleInfo, mailWyslij, stanTxt |
+| `nodeShort` | 341 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | apiFrame, bootReportService, handleInfo, stanTxt |
+| `nodeTemp` | 483 | tak | wspolna |  | termService, heltecText |
+| `nodeTempMs` | 483 | tak | wspolna |  | termService, heltecText |
+| `nodeTimeOk` | 835 | tak | wspolna |  | nowStr, bootTimeStr, heltecText |
+| `nodeTodMs` | 836 | tak | wspolna |  | nowStr, bootTimeStr, heltecText |
+| `nodeTodSec` | 836 | tak | wspolna |  | nowStr, bootTimeStr, heltecText |
+| `nvsWgrMs` | 721 | tak | wspolna |  | nvsWgr, flashPackage, setup, loraCmdService |
+| `nvsWynik` | 684 | tak | wspolna |  | nvsKasujTeraz, awService |
+| `nwLastCheck` | 10553 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nodeWatchService, naprOdliczTxt |
+| `opKto` | 3336 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | opKtoUstaw, loop |
+| `opTime` | 471 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | etapZapisz, opTimeStr, pakietAkcjaK, handleFwFlash, handleCfgSend, loop1, netService |
+| `otaMs` | 667 | tak | wspolna |  | wzService, awService, swService, nodeWatchService, naprOdliczTxt, heltecText |
+| `otaUsbMs` | 668 | tak | wspolna |  | otaUsbTrwa, heltecText |
+| `petla` | 8502 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | petlaTik, obciazenieTxt, zasobyTxt, obcNieTxt, petlaObc, stanTxt, zasobyService |
+| `picoTxIle` | 699 | tak | wspolna |  | apiSendText, ruchService, apiSendData, kpReakcja |
+| `pkgNaXf` | 1806 | tak | wspolna |  | pkgFs, pkgUstalGdzie, lfsZajety, pkgSlot1Uzupelnij, slotyZamien, pkgPrzedNowym, pakietLista, pakietAkcjaK … (+2) |
+| `pkgWgranyFlag` | 442 | tak | wspolna |  | flashPackage, netService |
+| `pklGen` | 1808 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | pklZmiana, pakietLista, nlKalibruj, awService, netService |
+| `pktB` | 8675 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | pktTik, pktSuma, pkt |
+| `pktGodz` | 8675 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | pktTik, pkt |
+| `plEnv` | 2646 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | plytkaWczytaj, plytkaZapisz, plytkaTxt, plytkaService, plytkaOk, handleStatus, wezelZapomnij, stanTxt |
+| `plHwZ` | 2646 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | plytkaWczytaj, plytkaZapisz, plytkaService, plytkaOk, handleStatus, wezelZapomnij |
+| `plogBuf` | 789 |  | wspolna | wspolna bez volatile - pod muteksem | logText, picoLogSnapshot, zdFlush, syslogService |
+| `plogHead` | 790 |  | wspolna | wspolna bez volatile - pod muteksem | logText, picoLogSnapshot, zdFlush, syslogService |
+| `plogSaved` | 792 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | zdFlush, loop |
+| `plogTotal` | 792 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | logText, zdFlush, syslogService, loop |
+| `plogWrapped` | 791 |  | wspolna | wspolna bez volatile - pod muteksem | logText, picoLogSnapshot, zdFlush, syslogService |
+| `plZgoda` | 2647 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | plytkaZgoda, plytkaOk, handleStatus, setup |
+| `plZgodaMs` | 2647 | tak | wspolna |  | plytkaZgoda, plytkaOk, handleStatus, setup |
+| `pmApiAgoBoot` | 529 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | apiAgoSec, pmLoadState |
+| `pmCheckDone` | 546 | tak | wspolna |  | pmService, loop1 |
+| `pmCheckReq` | 546 | tak | wspolna |  | pmService, loop1 |
+| `pmOn` | 538 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | setup, pmActive, pmSetFlag, pmBootselOff, pmLoadState, pmService, pmExtend, pmStatus … (+5) |
+| `pmPark` | 544 | tak | wspolna |  | pmGoSleep, loop1 |
+| `pmWoke` | 547 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | setup, pmEarlyBoot, pmLoadState, pmService, usbBootFixService, kopiaService1, usbPowrotService, loop1 |
+| `proby` | 3339 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | progUsbDoRom, progUsbDoRomI, probaDla, blokadaSek, zlaProba, dobraProba, swService |
+| `ramMinWolne` | 8503 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | petlaTik, obciazenieTxt, zasobyTxt, stanTxt |
+| `reqCmd` | 438 | tak | wspolna |  | pakietAkcjaK, handleFwFlash, handleCfgSend, checkBootselReset, setup, naprZrobilbym, kopiaPrzywrocStart, kpReakcja … (+7) |
+| `resetNodeAfterUpdate` | 345 | tak | wspolna |  | setup, loop1 |
+| `rstPlanMs` | 4536 |  | wspolna | wspolna bez volatile - pod muteksem | logFlashService, loop1 |
+| `rstPulseAt` | 10506 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | nodeRecover, naprOdliczTxt |
+| `rstWezlaMs` | 662 | tak | wspolna |  | flashCzeka, progUsbDoRom, nvsKasujTeraz, bootloaderTest, awPinWyslij, kopiaPrzywrocC1, usbPowrotService, setup1 … (+4) |
+| `ruchQ` | 703 |  | wspolna | wspolna bez volatile - pod muteksem | ruchDodaj, ruchService |
+| `ruchQMtx` | 703 |  | wspolna |  | ruchDodaj, ruchService |
+| `ruchQr` | 703 |  | wspolna | wspolna bez volatile - pod muteksem | ruchDodaj, ruchService |
+| `ruchQutr` | 703 |  | wspolna | wspolna bez volatile - pod muteksem | ruchDodaj, ruchService |
+| `ruchQw` | 703 |  | wspolna | wspolna bez volatile - pod muteksem | ruchDodaj, ruchService |
+| `rxLoraIle` | 744 | tak | wspolna |  | rxService, heltecText |
+| `setupKoniec` | 552 | tak | wspolna |  | usbPowrotService, loop, loop1 |
+| `strazGotowe` | 823 | tak | wspolna |  | strazSnapshot, loop1 |
+| `swRatMs` | 9721 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | swService, nodeWatchService, nodeRecover, naprOdliczTxt |
+| `totalBytes` | 649 | tak | wspolna |  | handleStatus, handleFwBegin, nlWolne, fsWolne, miejsceNaPakiet, zasFlashWolne, zasobyTxt, readHeltec … (+1) |
+| `upActive` | 457 | tak | wspolna |  | pkgSlot1Uzupelnij, plytkaService, pakietUsun, pakietLista, pakietAkcjaK, pkgOstatniNa1, handleRoot, handleStatus … (+30) |
+| `usbBaner` | 526 | tak | wspolna |  | usbPowrotService, heltecText, usbStallService |
+| `usbHostReq` | 545 | tak | wspolna |  | usbBootFixService, usbPowrotService, loop1 |
+| `usbLastPid` | 972 | tak | wspolna |  | tuh_mount_cb, sondaDtr, progUsbDoRomI, espEnterAndSync, naprawaService, usbPowrotService, resetNodeFull, loop1 … (+1) |
+| `usbLastVid` | 972 | tak | wspolna |  | tuh_mount_cb, sondaDtr, progUsbDoRomI, espEnterAndSync, naprawaService, usbPowrotService, resetNodeFull, loop1 … (+1) |
+| `usbOtg1001` | 728 | tak | wspolna |  | usbProg, tuh_mount_cb, sondaDtr, espEnterAndSync, flashPackage |
+| `usbRatunek` | 446 | tak | wspolna |  | core1Check, setup1, loop1 |
+| `usbRestMs` | 753 | tak | wspolna |  | restartUsbHost, ethService, loop1 |
+| `usbRomMs` | 525 | tak | wspolna |  | usbPowrotService, heltecText, usbStallService |
+| `usbStEtap` | 527 | tak | wspolna |  | usbPowrotService, usbStallService |
+| `usbStPow` | 527 | tak | wspolna |  | usbPowrotService, usbStallService |
+| `usbStPowMs` | 527 | tak | wspolna |  | usbPowrotService, usbStallService |
+| `wezDlMs` | 524 | tak | wspolna |  | nvsKasujTeraz, bootloaderTest, flashPackage, awSprawdz, loop1, heltecText, usbStallService |
+| `wezRestIle` | 663 | tak | wspolna |  | stanTxt, heltecText |
+| `wezRestMs` | 663 | tak | wspolna |  | stanTxt, heltecText |
+| `wezRestPlan` | 663 | tak | wspolna |  | stanTxt, heltecText |
+| `wezSetupMs` | 307 | tak | wspolna |  | wezelStartuje, bridgeService, heltecText |
+| `wezStartMs` | 307 | tak | wspolna |  | wezelStartuje, bridgeService, rytmNadanie, dostService, kopiaService1, naprawaService, usbPowrotService, heltecText |
+| `wezStartWidziany` | 344 | tak | wspolna |  | bootReportService, logFlashService |
+| `wezZapMs` | 739 | tak | wspolna |  | dostZmianaKoniec, dostService, heltecText |
+| `wezZywyMs` | 718 | tak | wspolna |  | apiFrame, naprOcenaService, awSprawdz, awService, swService, usbPowrotService, heltecText |
+| `wlascOpMs` | 670 | tak | wspolna |  | obronaWstrzymana, nvsKasujTeraz, configFromPackage, setup, dostService, legalnyMs, awService, loraCmdService … (+1) |
+| `wspKto` | 284 | tak | wspolna |  | wspWez, wspOddaj, lfsFormatZKopia, wspService, obcNieTxt |
+| `wspMtx` | 283 |  | wspolna |  | wspWez, wspOddaj |
+| `wz` | 9075 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | partGdzie, wzZapisz, wzWczytaj, wzTxt, wzUczy, wzOdNowa, wzService, stanTxt |
+| `wzOpMs` | 9076 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | wzService, naprUzbrService, legalnyMs, swService |
+| `XfFS` | 5311 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | pkgFs, pkgUstalGdzie, fsP, pkgUsunWszedzie, slot2Jest, metaTxt, metaZapisz, metaUstawTresc … (+18) |
+| `xfKarmDo` | 4561 | tak | wspolna |  | nlKalibruj, xfLRead |
+| `xfStan` | 5052 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | pkgFs, pkgUstalGdzie, pkgUsunWszedzie, slot2Jest, metaTxt, slot2Usun, pkgSlot1Uzupelnij, slotyZamien … (+21) |
+| `zasPauza` | 794 | tak | wspolna |  | apiConnect, handleDownload, handleDownloadFlash, handleDownloadFlashZip, handleDownloadFlashGz, mailWyslij, startWifi, wifiOff … (+5) |
+| `zdBlad` | 793 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | handleStatus, zdFlush |
+| `zdOdMaila` | 4655 |  | wspolna | SPRAWDZ: wspolna bez volatile i bez muteksu | zdFlush, mailService |
+| `lwipCtx` | 83 | tak | przerwanie |  | ethStart, strazZapis, c1Blokada |
+| `strazAlarm` | 8168 | tak | przerwanie |  | strazZapis, strazStart |
+| `strazAlarm1` | 822 | tak | przerwanie |  | strazZapis, strazStart1 |
+| `strazRam` | 814 | tak | przerwanie |  | setup, strazZapis, strazSnapshot, strazPokaz, hfZapis, lw1Raport |
+| `alarmIle` | 3391 |  | rdzen 0 |  | alarmDodaj, mailWyslij, mailService |
+| `alarmOdMs` | 3391 |  | rdzen 0 |  | alarmDodaj, mailService |
+| `alarmy` | 3391 |  | rdzen 0 |  | alarmDodaj, mailWyslij, mailService |
+| `apF` | 10141 |  | rdzen 0 |  | apWczytajPrzyp, apZapiszPrzyp, apPrzyp, apFwdService, apMqService, apTxt, handleApWez |
+| `apFn` | 10141 |  | rdzen 0 |  | apWczytajPrzyp, apZapiszPrzyp, apPrzyp, apFwdService, apMqService, apTxt, handleApWez |
+| `apL` | 10140 |  | rdzen 0 |  | apZnajdz, apSkan, apTxt, handleApWez |
+| `apLn` | 10140 |  | rdzen 0 |  | apZnajdz, apSkan, apTxt, handleApWez |
+| `apM` | 10142 |  | rdzen 0 |  | apMqService, apTxt, handleApWez |
+| `apMcLic` | 10143 |  | rdzen 0 |  | apMcService, apTxt |
+| `apMcOn` | 10143 |  | rdzen 0 |  | apMcService, apTxt |
+| `apMcU` | 10143 |  | rdzen 0 |  | apMcService |
+| `apMqLic` | 10143 |  | rdzen 0 |  | apMqService |
+| `apMqOn` | 10142 |  | rdzen 0 |  | apMqService, apTxt |
+| `apMqSrv` | 10142 |  | rdzen 0 |  | apMqService |
+| `apNtpOn` | 10143 |  | rdzen 0 |  | apNtpService |
+| `apNtpU` | 10143 |  | rdzen 0 |  | apNtpService |
+| `asRam` | 820 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | setup, __assert_func |
+| `audK` | 3335 |  | rdzen 0 |  | tokenOk, handleSettingsPost |
+| `audKto` | 3335 |  | rdzen 0 |  | tokenOk, audytOp, handleSettingsPost, handleApWez |
+| `awBezCfg` | 9566 |  | rdzen 0 |  | awZapisz, awZlec, awService |
+| `awEtapMs` | 9566 |  | rdzen 0 |  | awEtapNa, awSprawdz, awService |
+| `awKopiaZrob` | 9565 |  | rdzen 0 |  | awService |
+| `awNvsPierw` | 9565 |  | rdzen 0 |  | awZapisz, awService |
+| `awNvsZrob` | 9565 |  | rdzen 0 |  | awZapisz, awKoniec, awService |
+| `awPinMs` | 9566 |  | rdzen 0 |  | awService |
+| `awPinZrob` | 9566 |  | rdzen 0 |  | awService |
+| `awPowod` | 9566 |  | rdzen 0 |  | awTxt, awKoniec, awService |
+| `awProby` | 9566 |  | rdzen 0 |  | awZapisz, awEtapNa, awZlec, awService |
+| `awProgZrob` | 9565 |  | rdzen 0 |  | awZapisz, awKoniec, awService |
+| `awSnap` | 9566 |  | rdzen 0 |  | awEtapNa, awSprawdz, awService |
+| `brCl` | 6720 |  | rdzen 0 |  | brRozlacz, bridgeService |
+| `brKbDown` | 301 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | brRozlacz, bridgeService, usbPowrotService |
+| `brOd` | 6721 |  | rdzen 0 |  | brRozlacz, bridgeService |
+| `brSrv` | 335 |  | rdzen 0 |  | bridgeService |
+| `brUntil` | 297 |  | rdzen 0 |  | handleStatus, checkBootselReset, brTxt, brWlacz, bridgeService, pmBusy, stanTxt, statusLine |
+| `c1Cisza` | 616 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | crumb0, loop |
+| `c1Ratunek` | 617 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | crumb0, c1MoznaRestart, core1Check |
+| `cfgpS` | 2301 |  | rdzen 0 |  | cfgpStart, cfgpStop, cfgpKawalek |
+| `chunkExpCrc` | 3316 |  | rdzen 0 |  | handleFwChunkData, handleFwChunkDone |
+| `chunkLen` | 3314 |  | rdzen 0 |  | handleFwChunkData, chunkShaOk, handleFwChunkDone |
+| `chunkOffset` | 3316 |  | rdzen 0 |  | handleFwChunkData, handleFwChunkDone |
+| `chunkOverflow` | 3315 |  | rdzen 0 |  | handleFwChunkData, handleFwChunkDone |
+| `chunkResult` | 3317 |  | rdzen 0 |  | handleFwChunkData, handleFwChunkDone |
+| `chunkT0` | 3319 |  | rdzen 0 |  | handleFwChunkData, handleFwChunkDone |
+| `dAdmLokTr` | 8870 |  | rdzen 0 |  | dostService |
+| `dAdmOdrMs` | 8869 |  | rdzen 0 |  | dostOdrzuc, dostZmianaKoniec |
+| `dAdmOdrNode` | 8869 |  | rdzen 0 |  | dostOdrzuc, dostZmianaKoniec, dostService |
+| `dAdmOkNode` | 8869 |  | rdzen 0 |  | dostPrzyjmij, dostZmianaKoniec, dostService |
+| `dAdmZdLen` | 8875 |  | rdzen 0 |  | dostService |
+| `dAdmZdMs` | 8869 |  | rdzen 0 |  | dostOdrzuc, dostPrzyjmij, dostZmianaKoniec, dostService |
+| `dAdmZdNode` | 8869 |  | rdzen 0 |  | dostPrzyjmij, dostZmianaKoniec, dostService |
+| `dBleMs` | 8869 |  | rdzen 0 |  | dostService |
+| `dCmdMs` | 8871 |  | rdzen 0 |  | dostService |
+| `dlBuf` | 11585 |  | rdzen 0 |  | netDownload, netUpdate |
+| `dlGot` | 612 |  | rdzen 0 |  | authOk, netDownload |
+| `dlHttpMs` | 612 |  | rdzen 0 |  | netDownload |
+| `dlHttpWl` | 612 |  | rdzen 0 |  | authOk, netDownload |
+| `dlPiasek` | 346 |  | rdzen 0 |  | loraCmdService, netDownload |
+| `dlReq` | 347 |  | rdzen 0 |  | pmFwOp, stanTxt, zasobyService, loraCmdService, dlKroki, netService |
+| `dlSize` | 612 |  | rdzen 0 |  | authOk, netDownload |
+| `dlSprawdz` | 11623 |  | rdzen 0 |  | dlKroki, netDownload |
+| `dnsServer` | 634 |  | rdzen 0 |  | startWifi, wifiOff, startApOnly, wifiService, loop |
+| `dOstZmKto` | 8872 |  | rdzen 0 |  | dostZmianaKoniec, rytmNadanie |
+| `dPkiMs` | 8875 |  | rdzen 0 |  | dostService |
+| `dPkiNode` | 8875 |  | rdzen 0 |  | dostService |
+| `dZmK` | 8871 |  | rdzen 0 |  | dostZmianaKoniec, dostService |
+| `dZmMs` | 8871 |  | rdzen 0 |  | dostZmianaKoniec, dostService |
+| `dZmTr` | 8871 |  | rdzen 0 |  | dostZmianaKoniec, dostService |
+| `e51` | 207 |  | rdzen 0 |  | ethUp, ethTxt, ethPredkosc, ethLaczeTxt, ethLaczeTxt1, ethPhyLink, ethFlagi, ethPhyDiag … (+5) |
+| `e55` | 206 |  | rdzen 0 |  | ethUp, ethTxt, ethPredkosc, ethLaczeTxt, ethLaczeTxt1, ethPhyLink, ethFlagi, ethPhyDiag … (+5) |
+| `eth` | 255 |  | rdzen 0 |  | ethDhcp, myIp, ethUp, ethTxt, ethKonfig, ethBeginT, ethService, ethZapasService … (+6) |
+| `ethAwaria` | 260 |  | rdzen 0 |  | ethZapasService, ethStraz, stanTxt |
+| `ethFlInne` | 7006 |  | rdzen 0 |  | ethFlagi, ethFlagiTxt |
+| `ethFlNieos` | 7006 |  | rdzen 0 |  | ethFlagi, ethFlagiTxt |
+| `ethFlWpisy` | 7006 |  | rdzen 0 |  | ethFlagi |
+| `ethInit` | 257 |  | rdzen 0 |  | ethUp, ethTxt, ethLaczeTxt, ethLaczeTxt1, ethFlagi, ethService, ethZapasService, ethStraz … (+3) |
+| `ethLaczeSur` | 6904 |  | rdzen 0 |  | ethLaczeTxt, ethLaczeTxt1 |
+| `ethMacB` | 212 |  | rdzen 0 |  | ethMacUstaw, handleSettingsGet, ethStart |
+| `ethMacOk` | 212 |  | rdzen 0 |  | ethMacUstaw, handleSettingsGet |
+| `ethPingOdp` | 7189 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | ethPingCb, ethPing |
+| `ethPingSeq` | 7190 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | ethPingCb, ethPing |
+| `ethWyl` | 258 |  | rdzen 0 |  | ethUp, ethService, ethStraz |
+| `frSt` | 8948 |  | rdzen 0 |  | werService |
+| `frWcz` | 8948 |  | rdzen 0 |  | werService |
+| `hello` | 3334 |  | rdzen 0 |  | setup |
+| `hostN` | 4157 |  | rdzen 0 |  | hostUstaw, startWifi, ethStart |
+| `kpAlarmMs` | 713 |  | rdzen 0 |  | kpReakcja |
+| `kpCo` | 713 |  | rdzen 0 |  | kopiaZapisz0, kpReakcja |
+| `kpEtap` | 713 |  | rdzen 0 |  | kpReakcja |
+| `kpPewna` | 694 |  | rdzen 0 |  | setup, kopiaUzyt, kopiaPrzywrocStart, kpReakcja, awService, loraCmdService |
+| `kpPodejrz` | 714 |  | rdzen 0 |  | kopiaZapisz0 |
+| `kpZad` | 713 |  | rdzen 0 |  | kopiaZapisz0, kpReakcja |
+| `lastStaTry` | 156 |  | rdzen 0 |  | startWifi, wifiService |
+| `ledSt` | 4394 |  | rdzen 0 |  | ledService, wifiOff |
+| `mailBlad` | 610 |  | rdzen 0 |  | mailStraz, b64Flush, mailWyslij |
+| `mailHttpMs` | 615 |  | rdzen 0 |  | mailHttp |
+| `mailHttpStart` | 615 |  | rdzen 0 |  | authOk, mailService |
+| `mailHttpWl` | 613 |  | rdzen 0 |  | authOk, mailHttp, mailService |
+| `mailLoraMs` | 6037 |  | rdzen 0 |  | mailService |
+| `mailOdlozMs` | 6405 |  | rdzen 0 |  | mailService |
+| `mailOdrz` | 614 |  | rdzen 0 |  | authOk, mailService |
+| `mailOnJest` | 1036 |  | rdzen 0 |  | loadSettings |
+| `mailPelnyMs` | 6048 |  | rdzen 0 |  | mailOkresMinal, mailWyslij, mailService |
+| `mailPelnyT` | 6048 |  | rdzen 0 |  | mailWczytaj, mailZapiszStan, mailOkresMinal, mailWyslij |
+| `mailPostepMs` | 611 |  | rdzen 0 |  | mailStraz, mailWyslij |
+| `mailProbaMs` | 6037 |  | rdzen 0 |  | mailWznow, mailService |
+| `mailStanOk` | 6050 |  | rdzen 0 |  | mailZapiszStan, setup |
+| `mailStartMs` | 4535 |  | rdzen 0 |  | logFlashService, mailService |
+| `mailStartPlan` | 4537 |  | rdzen 0 |  | logFlashService, mailService |
+| `mailSzybB` | 6039 |  | rdzen 0 |  | mailSzacunek, mailWyslij |
+| `mailTeraz` | 6035 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | mailService, setup, loraCmdService |
+| `mailWysylkaMs` | 611 |  | rdzen 0 |  | mailStraz, mailWyslij |
+| `mailZLory` | 6036 |  | rdzen 0 |  | mailService, setup, loraCmdService |
+| `mbBledy` | 5824 |  | rdzen 0 |  | modbusService |
+| `mbDef` | 5823 |  | rdzen 0 |  | mbTxt, mbTelemetria, modbusService |
+| `mbMs` | 5824 |  | rdzen 0 |  | mbSwiezy, modbusService, termService |
+| `mbVal` | 5824 |  | rdzen 0 |  | mbTxt, mbTelemetria, modbusService, termService |
+| `mbZgl` | 5824 |  | rdzen 0 |  | modbusService |
+| `mdnsNet` | 5770 |  | rdzen 0 |  | mdnsService |
+| `mqBlad` | 5504 |  | rdzen 0 |  | mqRozlacz, mqPolacz, mqttService, mqttTxt, stanTxt |
+| `mqCl` | 5501 |  | rdzen 0 |  | mqWyslij, mqRozlacz, mqPolacz, mqttService |
+| `mqHost` | 5504 |  | rdzen 0 |  | mqRozlacz, mqPolacz, mqttService, mqttTxt |
+| `mqOdbMs` | 5502 |  | rdzen 0 |  | mqPolacz, mqttService |
+| `mqOdstep` | 5502 |  | rdzen 0 |  | mqWznow, mqttService, mqttTxt |
+| `mqPingMs` | 5502 |  | rdzen 0 |  | mqPolacz, mqttService |
+| `mqPlain` | 5501 |  | rdzen 0 |  | mqPolacz |
+| `mqPol` | 5502 |  | rdzen 0 |  | mqRozlacz, mqPolacz, mqttService, mqttTxt, stanTxt |
+| `mqPomin` | 5503 |  | rdzen 0 |  | mqRozlacz, mqttService |
+| `mqPort` | 5504 |  | rdzen 0 |  | mqPolacz, mqttService |
+| `mqProbaMs` | 5502 |  | rdzen 0 |  | mqWznow, mqttService, mqttTxt |
+| `mqRx` | 5503 |  | rdzen 0 |  | mqttService |
+| `mqRxN` | 5503 |  | rdzen 0 |  | mqRozlacz, mqttService |
+| `mqTematy` | 5504 |  | rdzen 0 |  | mqPolacz |
+| `mqTls` | 5501 |  | rdzen 0 |  | mqPolacz |
+| `mqUzSeq` | 5502 |  | rdzen 0 |  | mqttService |
+| `mqWDol` | 501 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | mqOdebrany, mqttTxt |
+| `mqWGore` | 501 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | mqttService, mqttTxt |
+| `naprC1` | 750 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | core1Check, naprawaService |
+| `naprFabrMs` | 746 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | nTrStart, naprTrwaService, naprawaService |
+| `naprLoraMs` | 8566 |  | rdzen 0 |  | naprZrobilbym, dostOdrzuc, naprawaService |
+| `naprMail` | 758 |  | rdzen 0 |  | mailService, naprTrwaService |
+| `naprOstZrob` | 8564 |  | rdzen 0 |  | naprZrobilbym, stanTxt |
+| `naprOstZrobMs` | 8564 |  | rdzen 0 |  | naprZrobilbym, stanTxt |
+| `naprPrzerw` | 8777 |  | rdzen 0 |  | ciszaService, stanTxt |
+| `naprSam` | 8777 |  | rdzen 0 |  | naprOcenaService, stanTxt |
+| `naprTrwal` | 8777 |  | rdzen 0 |  | naprOcenaService, stanTxt |
+| `netBrak` | 5456 |  | rdzen 0 |  | netDostep, netProblem, internetService, netTxt, stanTxt |
+| `netBrakOd` | 5456 |  | rdzen 0 |  | netProblem, internetService, netTxt, stanTxt |
+| `netKrok` | 5456 |  | rdzen 0 |  | netProblem, internetService |
+| `netNastMs` | 5456 |  | rdzen 0 |  | netProblem, internetService |
+| `netOstTestMs` | 5456 |  | rdzen 0 |  | netTestTeraz, netProblem |
+| `netTestOpis` | 5457 |  | rdzen 0 |  | netTestTeraz, netProblem, internetService, httpOpen |
+| `nOc` | 8777 |  | rdzen 0 |  | naprOcenaStart, naprOcenaService |
+| `nOstWgrMs` | 8584 |  | rdzen 0 |  | naprLimit, naprZrobilbym, naprOdblokuj |
+| `nRstI` | 8585 |  | rdzen 0 |  | naprZrobilbym |
+| `nRstMs` | 8585 |  | rdzen 0 |  | naprZrobilbym |
+| `nSt` | 8583 |  | rdzen 0 |  | nStZapisz, nStWczytaj, naprLimit, naprStanTxt, nOcZapisz, naprOcenaService, naprZrobilbym, ciszaService … (+4) |
+| `nStWcz` | 8583 |  | rdzen 0 |  | nStWczytaj, ciszaService |
+| `nTr` | 8592 |  | rdzen 0 |  | naprStanTxt, nTrStart, naprOcenaService, naprZrobilbym, naprTrwaService, naprUzbrService, stanTxt, naprOdliczTxt |
+| `nTrKoniecMs` | 8592 |  | rdzen 0 |  | naprZrobilbym, naprTrwaService |
+| `pendingFlashAt` | 349 |  | rdzen 0 |  | pmFwOp, loraCmdService, netUpdate, netService |
+| `pewnyCo` | 348 |  | rdzen 0 |  | loraCmdService, netService |
+| `PICO_VER` | 586 |  | rdzen 0 |  | handleRoot, setup |
+| `picoRebootAt` | 593 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | handleFwEnd, handleSettingsPost, setup, pmFwOp, pmBusy, loop, loraCmdService, netUpdate |
+| `picoRebootFw` | 594 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | handleFwEnd, pmFwOp, netUpdate |
+| `picoUpdBoot` | 1037 |  | rdzen 0 |  | setup, usbBootFixService |
+| `pkgMode` | 472 |  | rdzen 0 |  | handleStatus, loadPkgMode, stanTxt |
+| `pklSwiezy` | 2776 |  | rdzen 0 |  | pakietLista, setup |
+| `plDev` | 2646 |  | rdzen 0 |  | plytkaWczytaj, plytkaZapisz, plytkaService, wezelZapomnij |
+| `pmBtnUsed` | 541 |  | rdzen 0 |  | checkBootselReset, pmBootselOff |
+| `pmByPin` | 547 |  | rdzen 0 |  | setup, pmEarlyBoot, pmService |
+| `pmByTimer` | 547 |  | rdzen 0 |  | setup, pmEarlyBoot, pmService |
+| `pmCycle` | 548 |  | rdzen 0 |  | pmEarlyBoot, pmLoadState, pmGoSleep, pmService |
+| `pmDeadline` | 539 |  | rdzen 0 |  | setup, pmBootselOff, pmService, pmExtend, pmStatus, loraCmdService |
+| `pmDiagRst` | 549 |  | rdzen 0 |  | pmEarlyBoot, pmLoadState |
+| `pmDiagScr` | 549 |  | rdzen 0 |  | pmEarlyBoot, pmLoadState |
+| `pmDiagWhy` | 549 |  | rdzen 0 |  | pmEarlyBoot, pmLoadState |
+| `pmPlanSec` | 548 |  | rdzen 0 |  | pmEarlyBoot, pmLoadState, pmService |
+| `pmSleepAt` | 540 |  | rdzen 0 |  | setup, pmBootselOff, pmService, loraCmdService |
+| `pmSleptMs` | 548 |  | rdzen 0 |  | pmEarlyBoot, pmLoadState, pmService |
+| `pobrNr` | 4532 |  | rdzen 0 |  | pobrZakres, handleDownloadFlashZip, handleDownloadFlashGz, mailWczytaj, mailZapiszStan, wezelZapomnij |
+| `pobrPrzerw` | 4533 |  | rdzen 0 |  | pobrWyslij, handleDownloadFlashZip, handleDownloadFlashGz |
+| `podpisPowod` | 3462 |  | rdzen 0 |  | podpisOk, tokenOk, authOk |
+| `porDoba` | 754 |  | rdzen 0 |  | porService, stanTxt |
+| `porGotowe` | 754 |  | rdzen 0 |  | porService, naprawaService, stanTxt |
+| `porNowy` | 754 |  | rdzen 0 |  | setup, porService, naprawaService |
+| `ruchBlad` | 5635 |  | rdzen 0 |  | ruchRozlacz, ruchService, ruchTxt |
+| `ruchCl` | 5635 |  | rdzen 0 |  | ruchPisz, ruchRozlacz, ruchService |
+| `ruchLinie` | 5636 |  | rdzen 0 |  | ruchLinia, ruchService, ruchTxt |
+| `ruchOdstep` | 5636 |  | rdzen 0 |  | ruchService |
+| `ruchPingMs` | 5636 |  | rdzen 0 |  | ruchService |
+| `ruchPol` | 5635 |  | rdzen 0 |  | ruchRozlacz, ruchService, ruchTxt |
+| `ruchPos` | 5636 |  | rdzen 0 |  | ruchCzytaj, ruchService |
+| `ruchProbaMs` | 5636 |  | rdzen 0 |  | ruchService |
+| `ruchStatMs` | 5636 |  | rdzen 0 |  | ruchService |
+| `ruchTemat` | 5635 |  | rdzen 0 |  | ruchLinia, ruchService |
+| `ruchUtrac` | 5636 |  | rdzen 0 |  | ruchCzytaj, ruchService, ruchTxt |
+| `ruchZabl` | 5636 |  | rdzen 0 |  | ruchLinia, ruchService |
+| `rxCisza` | 9156 |  | rdzen 0 |  | rxService |
+| `rxGI` | 9156 |  | rdzen 0 |  | rxService |
+| `rxGMs` | 9156 |  | rdzen 0 |  | rxService |
+| `rxGN` | 9156 |  | rdzen 0 |  | rxService |
+| `rxGodz` | 9156 |  | rdzen 0 |  | rxService |
+| `rxPoprz` | 9156 |  | rdzen 0 |  | rxService |
+| `rxZgl` | 9156 |  | rdzen 0 |  | rxService |
+| `rytm` | 8926 |  | rdzen 0 |  | rytmNadanie |
+| `rytmRstMs` | 8926 |  | rdzen 0 |  | rytmNadanie |
+| `server` | 633 |  | rdzen 0 |  | c0Strona, sendGz, handleRoot, handleStatus, handleLog, handlePicoLog, handleDownloadPico, handleDownload … (+34) |
+| `sesje` | 3332 |  | rdzen 0 |  | sesjeKasuj, sesjeZapiszRestart, sesjePrzywroc, licOk, podpisOk, sesjaZCiastka, tokenOk, setup |
+| `slBootPoz` | 4790 |  | rdzen 0 |  | syslogService, logFlashService |
+| `slCfg` | 4791 |  | rdzen 0 |  | syslogService |
+| `slDnsMs` | 4791 |  | rdzen 0 |  | syslogService |
+| `slIp` | 4791 |  | rdzen 0 |  | syslogService |
+| `slPort` | 4791 |  | rdzen 0 |  | syslogService |
+| `slPoz` | 4791 |  | rdzen 0 |  | syslogService |
+| `slU` | 4791 |  | rdzen 0 |  | syslogService |
+| `staActive` | 355 |  | rdzen 0 |  | handleStatus, ipDozwolone, netTestTeraz, mqttService, ruchService, mailStraz, mailWyslij, startWifi … (+10) |
+| `staFails` | 157 |  | rdzen 0 |  | startWifi, wifiService, loraCmdService |
+| `strazKopia` | 815 |  | rdzen 0 |  | setup, strazSnapshot, strazPokaz, hfPokaz, strazIrqNazwa |
+| `strazKopiaOk` | 815 |  | rdzen 0 |  | setup, strazSnapshot, strazPokaz, strazIrqNazwa |
+| `sumChunks` | 3319 |  | rdzen 0 |  | handleFwChunkDone |
+| `sumRxMs` | 3319 |  | rdzen 0 |  | handleFwChunkDone |
+| `sumWrMs` | 3319 |  | rdzen 0 |  | handleFwChunkDone |
+| `swNowa` | 686 |  | rdzen 0 |  | werService, swService |
+| `swStan` | 686 |  | rdzen 0 |  | swService, stanTxt |
+| `swStara` | 686 |  | rdzen 0 |  | werService, swService |
+| `swZmMs` | 686 |  | rdzen 0 |  | werService, swService |
+| `telIntMin` | 700 |  | rdzen 0 |  | kopiaAnaliza, kpReakcja |
+| `termOdczytOk` | 5984 |  | rdzen 0 |  | termTxt, termService |
+| `termStan` | 5984 |  | rdzen 0 |  | termTxt, termService |
+| `termT` | 5984 |  | rdzen 0 |  | termTxt, termService |
+| `termZmMs` | 5984 |  | rdzen 0 |  | termService |
+| `updReq` | 348 |  | rdzen 0 |  | loraCmdService, netService |
+| `upFile` | 3318 |  | rdzen 0 |  | handleFwBegin, handleFwChunkDone, handleFwEnd, loop |
+| `upIp` | 455 |  | rdzen 0 |  | handleFwBegin, handleFwChunkDone, handleFwEnd, loop |
+| `upLastMs` | 458 |  | rdzen 0 |  | needAuth, handleFwBegin, handleFwChunkDone, ethStraz, loop |
+| `upNext` | 459 |  | rdzen 0 |  | handleStatus, needAuth, handleFwBegin, handleFwChunkDone, handleFwEnd |
+| `upTotal` | 459 |  | rdzen 0 |  | handleStatus, needAuth, handleFwBegin, handleFwChunkDone, handleFwEnd |
+| `upTotalCrc` | 459 |  | rdzen 0 |  | handleFwBegin, handleFwEnd |
+| `upTresc` | 456 |  | rdzen 0 |  | handleFwBegin, handleFwEnd |
+| `ustPrzeniesione` | 3924 |  | rdzen 0 |  | setup |
+| `vsysLast` | 3138 |  | rdzen 0 |  | vsysTxt, vsysService, stanTxt |
+| `vsysLastMs` | 3139 |  | rdzen 0 |  | vsysService, handleSettingsPost |
+| `vsysMin` | 3138 |  | rdzen 0 |  | vsysService, stanTxt |
+| `vsysStart` | 3138 |  | rdzen 0 |  | vsysService |
+| `vsysWarnMs` | 3139 |  | rdzen 0 |  | vsysService |
+| `wezelOkJest` | 1035 |  | rdzen 0 |  | loadSettings |
+| `wifiReq` | 155 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | wifiService, ethZapasService, setup, loraCmdService |
+| `wifiState` | 154 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | handleStatus, ipDozwolone, ledService, wifiService, ethZapasService, setup, stanTxt, apAktywne … (+4) |
+| `wifiZapas` | 259 |  | rdzen 0 |  | ethZapasService, setup, stanTxt |
+| `wzNowy` | 666 | tak | rdzen 0 | volatile, a tylko jeden rdzen (nieszkodliwe) | logFlashService, wzService |
+| `wzS` | 666 |  | rdzen 0 |  | wzAnaliza, wzService |
+| `wzSpadekMs` | 684 |  | rdzen 0 |  | wzService, awService |
+| `wzWcz` | 9075 |  | rdzen 0 |  | wzWczytaj |
+| `xfAwaryjnie` | 602 |  | rdzen 0 |  | xfTestReczny, xfTxt, setup |
+| `xfFb` | 5055 |  | rdzen 0 |  | xfTestRW |
+| `xfId` | 488 |  | rdzen 0 |  | xfCzytajId, xfIdOk, xfWykryj |
+| `xfLa` | 5055 |  | rdzen 0 |  | xfMontuj |
+| `xfLc` | 5054 |  | rdzen 0 |  | xfMontuj, xfFormatuj |
+| `xfLfs` | 5054 |  | rdzen 0 |  | xfWykryj, xfMontuj, xfFormatuj, xfTestRW, xfUruchom, xfCzysc, xfUstaw, xfUzService |
+| `xfLfsOn` | 5053 |  | rdzen 0 |  | xfWykryj, xfFormatuj, xfOtworzPlik, xfUruchom, xfCzysc, xfUstaw |
+| `xfMtx` | 4996 |  | rdzen 0 |  | c1Blokada |
+| `xfNazwa` | 488 |  | rdzen 0 |  | handleFwBegin, handleFwEnd, xfWykryj, xfUruchom, xfTxt |
+| `xfOff` | 4990 |  | rdzen 0 |  | xfPioStop, xfPioStart, xfXfer |
+| `xfOk` | 488 |  | rdzen 0 |  | handleSettingsPost, xfWykryj, xfUruchom, xfUstaw, xfTestReczny, xfTxt |
+| `xfPb` | 5055 |  | rdzen 0 |  | xfMontuj |
+| `xfPio` | 4990 |  | rdzen 0 |  | xfZegarMHz, xfPioStop, xfPioStart, xfXfer |
+| `xfRb` | 5055 |  | rdzen 0 |  | xfMontuj |
+| `xfRozm` | 488 |  | rdzen 0 |  | handleFwBegin, xfWykryj, xfMontuj, xfUruchom, xfCzysc, xfUzService, xfTxt, stanTxt … (+1) |
+| `xfSm` | 4990 |  | rdzen 0 |  | xfZegarMHz, xfPioStop, xfPioStart, xfXfer |
+| `xfUz` | 5434 |  | rdzen 0 |  | xfUzService, xfTxt, stanTxt |
+| `xfUzMs` | 5434 |  | rdzen 0 |  | xfUzService, xfTxt, stanTxt |
+| `zasBlok` | 8526 |  | rdzen 0 |  | zasobyTxt, zasobyService |
+| `zasBlokMin` | 8526 |  | rdzen 0 |  | zasobyTxt, stanTxt, zasobyService |
+| `zasIle` | 8538 |  | rdzen 0 |  | obciazenieTxt, zasobyTxt, stanTxt, zasOstrzez |
+| `zasNp` | 8521 |  | rdzen 0 |  | zasobyService |
+| `zasOstrz` | 8522 |  | rdzen 0 |  | zasOstrzez |
+| `zasProbki` | 8521 |  | rdzen 0 |  | zasobyService |
+| `zasRam10` | 8520 |  | rdzen 0 |  | zasobyTxt, zasobyService |
+| `zasRek` | 8519 |  | rdzen 0 |  | obciazenieTxt, zasobyTxt, zasobyService |
+| `zipOff` | 6227 |  | rdzen 0 |  | zipU16, zipU32, mailZip |
+| `ackErr` | 474 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiFrame, sendConfig |
+| `ackId` | 473 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiFrame, sendConfig |
+| `apiConfigDone` | 519 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiFrame, apiConnect, kopiaService1, apiProbe |
+| `apiFrames` | 520 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiFrame, apiConnect, sendConfig, apiProbe |
+| `apiMode` | 481 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiSendText, apiStalaService, logApiService, cfgFail, sondaCisza, apiConnect, awPinWyslij, kopiaPrzywrocC1 … (+8) |
+| `apiStalaProba` | 1976 |  | rdzen 1 |  | apiStalaService, loop1 |
+| `awBanerMs` | 678 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | kopiaService1, heltecText |
+| `awLanStart` | 678 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | awTik |
+| `brDrop` | 300 |  | rdzen 1 |  | brDoWezla |
+| `brHdr` | 300 |  | rdzen 1 |  | brDoWezla |
+| `brRest` | 300 |  | rdzen 1 |  | brDoWezla |
+| `chPskLen` | 494 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiFrame, chSecure |
+| `etapProba` | 577 |  | rdzen 1 |  | flashPackage, loop1 |
+| `flRuszony` | 1441 |  | rdzen 1 |  | flashFail, flashPackage |
+| `flWBoot` | 1440 |  | rdzen 1 |  | flashFail, flashPackage |
+| `kopiaBladMs` | 9219 |  | rdzen 1 |  | kopiaService1 |
+| `kopiaZb` | 1520 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiFrame, kopiaService1 |
+| `loraQPrzedFlash` | 337 |  | rdzen 1 |  | apiSendText, loraQService, loop1 |
+| `naprBootBrak` | 748 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | heltecText |
+| `naprRadioT` | 752 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | heltecText |
+| `nextAt` | 942 |  | rdzen 1 |  | startSeq, runSeq |
+| `nodeBootSeen` | 522 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | runSeqBlocking, apiWaitReboot, waitNodeBoot, rstPulse, heltecText |
+| `nodeRstUsun` | 760 |  | rdzen 1 |  | loop1 |
+| `progUsbIdx` | 978 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | progUsbCb, tuh_cdc_mount_cb, tuh_cdc_umount_cb |
+| `progUsbKrok` | 978 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | progUsbCb, tuh_cdc_mount_cb |
+| `progUsbMs` | 979 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | tuh_cdc_mount_cb, progUsbDoRom, progUsbDoRomI |
+| `progUsbUzbr` | 977 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | tuh_cdc_mount_cb, progUsbDoRom |
+| `progUsbWym` | 977 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | tuh_cdc_mount_cb, progUsbDoRomI, espEnterAndSync |
+| `progUsbWyn` | 978 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | progUsbCb, tuh_cdc_mount_cb, progUsbDoRomI |
+| `rstAwaria` | 743 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | rstPolicz |
+| `rstCzekaMs` | 743 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | heltecText |
+| `rstZasil` | 743 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | rstPolicz |
+| `rxEsc` | 1196 |  | rdzen 1 |  | espParserReset, espRecv |
+| `rxFrame` | 1194 |  | rdzen 1 |  | espRecv |
+| `rxIn` | 1196 |  | rdzen 1 |  | espParserReset, espRecv |
+| `rxLen` | 1195 |  | rdzen 1 |  | espParserReset, espRecv |
+| `secKlucz` | 493 |  | rdzen 1 |  | apiFrame, logApiService |
+| `secLen` | 493 |  | rdzen 1 |  | apiFrame, logApiService |
+| `secManaged` | 493 |  | rdzen 1 |  | apiFrame, logApiService |
+| `secRaw` | 493 |  | rdzen 1 |  | apiFrame, logApiService |
+| `secStan` | 493 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | apiFrame, apiStalaService, logApiService |
+| `sentAt` | 942 |  | rdzen 1 |  | runSeq |
+| `seqLen` | 940 |  | rdzen 1 |  | startSeq, runSeq |
+| `seqPos` | 940 |  | rdzen 1 |  | startSeq, runSeq |
+| `SerialHost` | 632 |  | rdzen 1 |  | tuh_cdc_mount_cb, tuh_cdc_umount_cb, sondaDtr, drainUsb, espRecv, setup1, readHeltec |
+| `strazC1On` | 823 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | setup1, loop1 |
+| `txtCh` | 160 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | parseCmdLine |
+| `txtFrom` | 160 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | parseCmdLine |
+| `txtId` | 160 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | parseCmdLine |
+| `txtMsgMs` | 11294 |  | rdzen 1 |  | parseCmdLine |
+| `usbEntryMs` | 525 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | heltecText, usbStallService |
+| `usbEvFlag` | 971 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | dtrCb, tuh_mount_cb, tuh_umount_cb, tuh_cdc_mount_cb, tuh_cdc_umount_cb, loop1 |
+| `USBHost` | 631 |  | rdzen 1 |  | usbWait, setLinesBlocking, usbWriteAll, espRecv, apiPump, setup1, loop1 |
+| `usbSpinMaska` | 1046 |  | rdzen 1 |  | usbSpinZwolnij, usbSpinKoniec |
+| `usbSpinPrzed` | 1062 |  | rdzen 1 |  | usbSpinStart, usbSpinKoniec |
+| `wnbOdRazu` | 522 |  | rdzen 1 |  | apiWaitReboot, waitNodeBoot |
+| `xferBusy` | 941 | tak | rdzen 1 | volatile, a tylko jeden rdzen (nieszkodliwe) | xferDone, startSeq, runSeq, tuh_cdc_umount_cb, setLinesBlocking, progUsbDoRomI, setup1, loop1 |
+| `xfMtxOk` | 4996 | tak | poza funkcjami |  |  |
+| `core1_separate_stack` | 7361 |  | biblioteka |  |  |
 
 ## Funkcje niewywoływane bezpośrednio
 
-Wołane przez wskaźnik w sposób niewidoczny dla skryptu albo nieużywane:
+Wołane przez wskaźnik w sposób niewidoczny dla skryptu albo nieużywane (kandydaci do usunięcia - sprawdzić):
 
-`__wrap_lfs_dir_close` (5080), `__wrap_lfs_dir_open` (5078), `__wrap_lfs_dir_read` (5082), `__wrap_lfs_dir_rewind` (5084), `__wrap_lfs_file_close` (5062), `__wrap_lfs_file_open` (5058), `__wrap_lfs_file_opencfg` (5060), `__wrap_lfs_file_read` (5066), `__wrap_lfs_file_seek` (5070), `__wrap_lfs_file_size` (5076), `__wrap_lfs_file_sync` (5064), `__wrap_lfs_file_tell` (5074), `__wrap_lfs_file_truncate` (5072), `__wrap_lfs_file_write` (5068), `__wrap_lfs_format` (5042), `__wrap_lfs_fs_size` (5056), `__wrap_lfs_getattr` (5050), `__wrap_lfs_mkdir` (5054), `__wrap_lfs_mount` (5038), `__wrap_lfs_remove` (5044), `__wrap_lfs_rename` (5046), `__wrap_lfs_setattr` (5052), `__wrap_lfs_stat` (5048), `__wrap_lfs_unmount` (5040), `nlRezerwa` (4674), `verEq` (543), `xfOtworzPlik` (5288)
+`__assert_func` (8262)
+
+Wołane z metod klas / static_assert / inicjalizatorów (poza drzewem): `logf`, `pkgKlucz`, `verEq`, `xfFormatuj`, `xfOtworzPlik`
+
+Podmiany linkera (`--wrap` w platform.local.txt, wołane przez bibliotekę LittleFS): 24 funkcji `__wrap_lfs_*`

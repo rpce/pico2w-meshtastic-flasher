@@ -1,0 +1,740 @@
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<title>Pico2W flasher</title>
+<style>#tiles{float:right;flex-direction:column;margin:0 0 8px 14px;min-width:170px}@media(max-width:900px){#tiles{float:none;flex-direction:row;margin:4px 0}}</style></head>
+<body style="font-family:sans-serif;background:#111;color:#eee;margin:15px;zoom:0.9">
+<h3>Pico 2 W - host USB / flasher ESP32-S3 <span id="ver" style="font-weight:normal;font-size:13px;color:#888"></span></h3>
+<div id="tiles" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+<div id="tWhy" style="display:none;font-size:13px;color:#fc6;margin:2px 0 6px"></div>
+<div id="rows" style="font-size:13px;line-height:1.5;min-height:2.9em">wczytywanie stanu Pico...</div>
+<p style="margin:4px 0"><button onclick="togSt()" id="stBtn" style="padding:2px 10px;font-size:12px">Szczegoly stanu: POKAZ</button>
+ <button onclick="togInfo()" id="infoBtn" style="padding:2px 10px;font-size:12px">Informacja o wersjach: POKAZ</button></p>
+<div id="rowsDet" style="display:none;font-size:13px;line-height:1.5;margin-bottom:4px"></div>
+<div id="st" style="display:none;white-space:pre-line;font-size:12px;line-height:1.45;color:#aaa"></div>
+<div id="info" style="display:none;background:#222;color:#ddd;padding:8px;white-space:pre-wrap;margin:8px 0;font-size:13px;line-height:1.35">...</div>
+<div style="position:fixed;bottom:4px;right:10px;font-size:11px;color:#777;z-index:8">Pomyslodawca projektu: Rafal Cichosz (rpc)</div>
+<div id="prog" style="display:none;position:fixed;bottom:24px;right:10px;min-width:260px;max-width:420px;background:#223;
+ border:2px solid #58f;padding:8px 12px;font-weight:bold;z-index:9;box-shadow:0 0 8px #000">
+ <div id="progT">...</div>
+ <div style="background:#000;height:10px;margin-top:6px"><div id="progB" style="background:#4c4;height:10px;width:0"></div></div>
+ <div id="progM" style="font-weight:normal;font-size:12px;margin-top:4px;color:#aaa"></div></div>
+<div id="busy" style="display:none;background:#a60;color:#fff;padding:8px;margin:8px 0;font-weight:bold">
+<span id="busyT">TRWA ODBIOR PAKIETU FIRMWARE - strona nie odpytuje Pico, zeby nie przeszkadzac. Sprawdzi stan sama po szacowanym czasie odbioru:</span> <span id="eta"></span>
+<button onclick="tick()" style="margin-left:15px;padding:4px 12px">Sprawdz stan teraz</button></div>
+<div id="flb" style="display:none;background:#a60;color:#fff;padding:8px;margin:8px 0;font-weight:bold">TRWA WGRYWANIE DO WEZLA - lista pakietow i jej przyciski wstrzymane do konca (postep w zdarzeniach Pico i w wierszu FLASH)</div>
+<div id="zmien" style="display:none;position:fixed;inset:0;background:#000d;z-index:21">
+ <div style="max-width:360px;margin:10vh auto;background:#223;padding:20px;border:2px solid #f80">
+  <b>Ustaw nowe hasla</b><p style="color:#aaa;font-size:12px">Domyslne lub za krotkie hasla - flashowanie i pobieranie sa zablokowane. Kazde haslo min. 12 znakow, inne niz domyslne.</p>
+  <p>Nowe haslo strony (token):<br><input id="zT1" type="password" maxlength="63" style="width:100%;padding:5px"></p>
+  <p>Powtorz:<br><input id="zT2" type="password" maxlength="63" style="width:100%;padding:5px"></p>
+  <p>Nowe haslo AP (Wi-Fi Pico):<br><input id="zA1" type="password" maxlength="63" style="width:100%;padding:5px"></p>
+  <p>Powtorz:<br><input id="zA2" type="password" maxlength="63" style="width:100%;padding:5px"></p>
+  <p><button onclick="zmienHasla()" style="padding:6px 18px">Zapisz</button> <button onclick="document.getElementById('zmien').style.display='none'" style="padding:6px 12px">Pozniej</button>
+  <span id="zerr" style="color:#f66"></span></p>
+ </div></div>
+<p>
+<button onclick="logout()" style="padding:3px 10px;background:#633;color:#fff">Wyloguj</button>
+<button onclick="togSet()" id="setBtn" style="padding:3px 10px">Ustawienia: POKAZ</button>
+<button onclick="togLog()" id="logBtn" style="padding:3px 10px">Zbieranie logow</button>
+<span id="solTxt" style="margin-left:10px;color:#aaa;font-family:monospace" title="Sol hasla - jawna; potrzebna skryptowi do --przygotuj-serwer bez polaczenia z Pico (--sol). Zmienia sie przy zmianie hasla."></span>
+</p>
+<style>#setp td:not(:first-child),#setp td:not(:first-child) select,#setp td:not(:first-child) input,#setp td:not(:first-child) label,#setp span{font-size:13px}#setp td{padding:3px 6px;vertical-align:middle}#setp td:first-child{white-space:nowrap;width:1%}#setp input:not([type=radio]):not([type=number]):not([type=checkbox]),#setp select{min-width:220px}#setp input.ip:not([type=radio]):not([type=number]){min-width:0;width:125px}#setp td.ipw{white-space:nowrap}#setp select{max-width:560px}#setp td{overflow-wrap:anywhere}#setp details.sek{border-top:1px solid #444;margin:6px 0;padding-top:4px}#setp summary{cursor:pointer;font-weight:bold;padding:4px 0;color:#9cf}#setp .pod{color:#aaa;font-weight:bold;margin:6px 0 0 6px}#mbt td{padding:2px 3px;overflow-wrap:normal;white-space:nowrap}#setp td:first-child{width:250px}#mbt td:first-child{width:auto}</style>
+<div id="setp" style="display:none;background:#222;padding:10px;margin:8px 0;max-width:1100px">
+ <button onclick="zapiszUst()" style="padding:4px 14px;margin-right:8px">Zapisz</button><span style="color:#aaa">(puste pole hasla = bez zmian; zmiana sieci, hasel AP/STA albo Ethernetu = restart Pico po zapisie)</span>
+ <details class="sek"><summary>Dostep i hasla</summary>
+ <table>
+ <tr><td>Haslo do strony (token)</td><td><input id="sTok" type="password" maxlength="63"> <span style="color:#aaa">(logowanie do strony i skryptu; min. 12 znakow; haslo nie jest wysylane siecia)</span></td></tr>
+ <tr><td>Haslo do strony - powtorz</td><td><input id="sTok2" type="password" maxlength="63"></td></tr>
+ <tr><td>Strona WWW w przegladarce</td><td><select id="sStr"><option value="1">wlaczona</option><option value="0">wylaczona (po zapisie strona odpowie 403; wlaczysz LoRa STRONA:WL albo skryptem; skrypt dziala zawsze)</option></select></td></tr>
+ <tr><td>Nazwa Pico</td><td><input id="sNaz" maxlength="24" placeholder="pico-flasher" style="width:200px"> <span style="color:#aaa">(male litery, cyfry, myslnik; w routerze i adres http://NAZWA.local, tytul strony, maile, LoRa)</span></td></tr>
+ <tr><td>Dozwolone IP (STA)</td><td><input id="sIpA" placeholder="np. 192.168.1.98,192.168.1.* (puste = wszystkie)" style="width:260px"> <span style="color:#aaa">(tylko w trybie STA; w trybie AP dostep zawsze)</span></td></tr>
+ </table>
+ </details>
+ <details class="sek"><summary>Siec (Wi-Fi, Ethernet)</summary>
+ <table>
+ <tr><td>Tryb sieci</td><td><select id="sNet" onchange="ustWidok()"><option value="wifi">Wi-Fi (AP albo STA)</option><option value="eth">Ethernet (Wi-Fi wylaczone; bez modulu - Wi-Fi awaryjnie)</option><option value="oba">oba - Wi-Fi i Ethernet (pseudo-router: bez NAT, tylko przekazniki MQTT/porty/NTP/UDP)</option><option value="brak">brak - Wi-Fi wylaczone (tylko LoRa)</option></select></td></tr>
+ </table>
+ <div class="pod">Wi-Fi</div>
+ <table>
+ <tr><td>Tryb</td><td><label><input type="radio" name="md" id="mAP" value="0"> AP (wlasna siec Pico)</label>
+   <label><input type="radio" name="md" id="mSTA" value="1"> STA (klient Twojej sieci)</label></td></tr>
+ <tr><td>Nazwa sieci AP</td><td><input id="sApS" maxlength="32"></td></tr>
+ <tr><td>Haslo AP (12-63)</td><td><input id="sApP" type="password" maxlength="63"></td></tr>
+ <tr><td>Haslo AP - powtorz</td><td><input id="sApP2" type="password" maxlength="63"></td></tr>
+ <tr><td>Siec STA (SSID)</td><td><input id="sStS" maxlength="32"></td></tr>
+ <tr><td>Haslo sieci STA</td><td><input id="sStP" type="password" maxlength="63"></td></tr>
+ <tr><td>Staly adres Wi-Fi (STA)</td><td class="ipw">IP <input id="sSip" class="ip" placeholder="puste = DHCP"> maska <input id="sSmk" class="ip" placeholder="255.255.255.0">
+   brama <input id="sSgw" class="ip"> DNS <input id="sSdn" class="ip" placeholder="= brama"></td></tr>
+ </table>
+ <div id="ethSek"><div class="pod">Ethernet</div>
+ <table>
+ <tr><td>Modul Ethernet</td><td><select id="sEm"><option value="0">W5500-mini (SPI1: GP8-13)</option><option value="1">WIZnet Ethernet HAT W5100S (SPI0: GP16-21)</option></select></td></tr>
+ <tr><td>Predkosc SPI Ethernetu</td><td><select id="sEs"><option value="4">4 MHz (dlugie przewody)</option><option value="10">10 MHz (domyslnie)</option><option value="20">20 MHz (krotkie sciezki, PCB)</option><option value="30">30 MHz (bardzo krotkie sciezki)</option></select> po zapisie restart Pico; gdy modul nie odpowiada - wroc nizej</td></tr>
+ <tr><td>Predkosc lacza Ethernet</td><td><select id="sEp"><option value="0">AUTO</option><option value="101">100 Mb/s full duplex</option><option value="100">100 Mb/s half duplex</option><option value="11">10 Mb/s full duplex</option><option value="10">10 Mb/s half duplex</option></select> po zapisie restart Pico</td></tr>
+ <tr><td>Adres MAC Ethernetu</td><td><select id="sEmt" onchange="document.getElementById('sEmc').disabled=this.value!='2'"><option value="0">staly z identyfikatora Pico (domyslnie)</option><option value="1">losowy przy kazdym starcie Pico</option><option value="2">wlasny</option></select> <input id="sEmc" size="17" placeholder="02:00:00:00:00:01"> teraz: <span id="sEma"></span></td></tr>
+ <tr><td>Staly adres Ethernet</td><td class="ipw">IP <input id="sEip" class="ip" placeholder="puste = DHCP"> maska <input id="sEmk" class="ip" placeholder="255.255.255.0">
+   brama <input id="sEgw" class="ip"> DNS <input id="sEdn" class="ip" placeholder="= brama"></td></tr>
+ </table>
+ </div>
+ <table><tr><td>Sprawdzanie internetu</td><td><input id="sNt" maxlength="63" placeholder="np. google.com (puste = wylaczone)" style="width:200px">
+   <span style="color:#aaa">(tylko po bledzie MQTT, maila albo pobierania: nie odpowiada = brak internetu, uslugi czekaja na jego powrot)</span></td></tr></table>
+ </details>
+ <details class="sek"><summary>LoRa: kanal komend i komendy</summary>
+ <table>
+ <tr><td>Kanal komend LoRa (0-7)</td><td><input id="sCh" type="number" min="0" max="7" style="width:50px"></td></tr>
+ <tr><td>Hop limit odpowiedzi LoRa</td><td><input id="sHop" type="number" min="0" max="7" style="width:50px"> <span style="color:#aaa">(0-7, domyslnie 3; wiecej = dalszy zasieg, wiekszy ruch w sieci)</span></td></tr>
+ <tr><td>Dozwoleni nadawcy</td><td><input id="sSnd" placeholder="np. ed819a48,0c838131 (puste = wszyscy)" style="width:260px"></td></tr>
+ <tr><td>Komenda: wlacz Wi-Fi</td><td><input id="c0" maxlength="20"></td></tr>
+ <tr><td>Komenda: uspij (Wi-Fi off)</td><td><input id="c1" maxlength="20"></td></tr>
+ <tr><td>Komenda: staly AP wlacz</td><td><input id="c2" maxlength="20"></td></tr>
+ <tr><td>Komenda: staly AP wylacz</td><td><input id="c3" maxlength="20"></td></tr>
+ <tr><td>Komenda: temperatura</td><td><input id="c4" maxlength="20"></td></tr>
+ <tr><td>Adres LoRa tego Pico</td><td><input id="sAdr" maxlength="24" placeholder="puste = nazwa Pico" style="width:160px"> <span style="color:#aaa">(puste = 4 ostatnie znaki numeru wezla, np. 9a48; HELP podaje adres kazdego Pico)</span><br>Teraz: <b id="sAdrAkt">?</b> <span style="color:#aaa">(wielkosc liter bez znaczenia)</span></td></tr>
+ <tr><td>Kilka Pico na kanale</td><td><select id="sAdw"><option value="0">nie - jedno Pico, komendy bez adresu</option><option value="1">tak - komendy zmieniajace cos tylko z adresem: @9a48 KOMENDA</option></select></td></tr>
+ <tr><td>Adres pliku mtnod.txt</td><td><input id="sUrl" placeholder="https:&#47;&#47;serwer/komin/mtnod.txt (puste = brak)" style="width:260px"></td></tr>
+ </table>
+ <p style="color:#aaa;font-size:12px">Komendy wysyla sie jako wiadomosc tekstowa na kanale komend (wielkosc liter bez znaczenia). Nazwy piec powyzszych mozna zmienic (3-20 znakow, bez spacji, kazda inna);
+ domyslne: WLACZ_PICO, USPIJ_PICO, WLACZ_TRYB_AP, WYLACZ_TRYB_AP, TEMP_PICO. Pozostale komendy maja stale nazwy. Pico odpowiada krotka wiadomoscia; HELP przez LoRa zwraca te liste.</p>
+ <details style="margin:0 0 6px 6px"><summary style="color:#aaa;font-weight:normal;font-size:12px">Nazwy komend krytycznych (puste = domyslna)</summary>
+ <table id="krtT"></table>
+ <p style="color:#aaa;font-size:12px;margin:2px 0 0 6px">Zmieniona nazwa: domyslna przestaje dzialac, a HELP pokazuje w jej miejscu "?". Nazwa: 3-20 znakow, litery A-Z, cyfry i _. Parametry (np. :FULL, :TAK) bez zmian.</p>
+ </details>
+ <p style="color:#aaa;font-size:12px;margin:2px 0 6px 6px">Komendy LoRa: wyslij HELP - Pico odpowie lista komend (m.in. WGRAJ_PEWNY, KASUJ_NVS, PRZYWROC_KOPIE, AWARIA:STOP); pelny opis w dokumentacji.</p>
+ </details>
+ <details class="sek"><summary>Wezel: MQTT</summary>
+ <table>
+ <tr><td>Posrednik MQTT wezla</td><td><select id="sMq"><option value="0">wylaczony</option><option value="1">wlaczony - Pico laczy wezel z brokerem MQTT</option></select> <span style="color:#aaa">(broker, uzytkownik i haslo z ustawien MQTT wezla; w wezle wlacz MQTT i "proxy to client")</span></td></tr>
+ <tr><td>Posrednik MQTT: downlink</td><td><select id="sMqd"><option value="0">wylaczony - tylko wysylka do brokera</option><option value="1">wlaczony - wiadomosci z brokera do wezla (kanaly z downlinkiem w wezle + PKI)</option></select></td></tr>
+ <tr><td>Wezly w AP Pico: przekaznik MQTT</td><td><select id="sAm"><option value="0">wylaczony</option><option value="1">wlaczony</option></select>
+   broker <input id="sAb" maxlength="63" placeholder="loranet.pl:1883" style="width:170px"> <select id="sAt"><option value="0">bez TLS</option><option value="1">TLS</option></select>
+   <span style="color:#aaa">(tylko przypisane wezly; w wezle adres brokera bez zmian albo IP Pico, proxy to client wylaczone; Pico musi miec internet przez Ethernet)</span></td></tr>
+ <tr><td colspan="2"><hr style="border:0;border-top:1px solid #555;margin:4px 0"></td></tr>
+ <tr><td>Ruch i LocalStats wezla do MQTT</td><td><select id="sRm"><option value="0">wylaczony</option><option value="1">wlaczony - linie logu wezla (bez smieci) i liczniki LocalStats</option></select> broker <input id="sRb" maxlength="63" placeholder="192.168.1.10:1883" style="width:170px"> korzen <input id="sRk" maxlength="24" placeholder="meshlog" style="width:90px"> <span style="color:#aaa">(tylko LAN/VPN, bez TLS; tematy &lt;korzen&gt;/&lt;ID wezla&gt;/rx, stat, pkt, wezly)</span></td></tr>
+ <tr><td>Ruch MQTT: logowanie</td><td>uzytkownik <input id="sRu" maxlength="64" style="width:140px" placeholder="puste = bez logowania"> haslo <input id="sRhs" type="password" maxlength="64" style="width:160px" placeholder="puste = bez zmian"> <span style="color:#aaa">(najlepiej osobny uzytkownik brokera tylko do publikacji &lt;korzen&gt;/#)</span></td></tr>
+ <tr><td>Ruch MQTT: pomijane linie</td><td><input id="sRf" maxlength="500" style="width:90%" placeholder="puste = lista domyslna; - = wysylaj wszystko; fragmenty po ;"> <span style="color:#aaa">(klucze, PSK i tresc wiadomosci sa blokowane zawsze)</span></td></tr>
+ <tr><td colspan="2"><hr style="border:0;border-top:1px solid #555;margin:4px 0"></td></tr>
+ <tr><td>Wezly w AP Pico: przypisane</td><td id="apLista" style="color:#aaa">brak</td></tr>
+ <tr><td>Wezly w AP Pico: czas (NTP)</td><td><select id="sAn"><option value="0">wylaczony</option><option value="1">wlaczony - Pico podaje wezlom czas</option></select></td></tr>
+ <tr><td>Wezly w AP Pico: UDP multicast</td><td><select id="sAc"><option value="0">wylaczony</option><option value="1">wlaczony - pakiety Meshtastic UDP miedzy AP a siecia lokalna (Ethernet), w obie strony</option></select></td></tr>
+ </table>
+ </details>
+ <details class="sek"><summary>Autonaprawa, wgrywanie i straznik wezla</summary>
+ <table>
+ <tr><td>Brak odpowiedzi wezla (min)</td><td><input id="sOdp" type="number" min="0" max="1440" style="width:70px"> <span style="color:#aaa">(0 = wylaczone, 5-1440; wybor poziomu ochrony podpowiada: sredni 15, max 10)</span></td></tr>
+ <tr><td>Poziom ochrony (autonaprawa)</td><td><select id="sOch" onchange="ochrPodp(this.value)"><option value="3">wylaczona - Pico nie wykrywa i nie naprawia wezla</option><option value="0">min - tylko zapis, Pico nie rusza wezla</option><option value="1">sredni (domyslny) - restart USB, RTS, impuls resetu, konfiguracja z pakietu</option><option value="2">max - jak sredni + wgranie pakietu</option></select> <span style="color:#aaa">(dotyczy wezla; naprawy samego Pico dzialaja zawsze)</span></td></tr>
+ <tr><td>Limit wgran autonaprawy</td><td><select id="sAl"><option value="0">raz - kolejne po potwierdzeniu (domyslnie)</option><option value="1">najwyzej raz na dobe</option></select> <button type="button" onclick="naprOdb()">Odblokuj</button></td></tr>
+ <tr><td>Kopia ustawien wezla</td><td><select id="sKu"><option value="1">tak - Pico zapamietuje ustawienia wezla (zaszyfrowane, domyslnie)</option><option value="0">nie</option></select> <button type="button" onclick="kopiaPrzywroc()">Przywroc z kopii A</button> <button type="button" onclick="kopiaPrzywroc(0,1)">Przywroc z pewnej B</button> <button type="button" onclick="kopiaPrzyjmij()">Przyjmij obecne ustawienia</button> <button type="button" onclick="kopiaUsun()">Usun kopie</button> <span style="color:#aaa">(stan w Szczegolach stanu)</span></td></tr>
+ <tr><td>NVS wezla przy wgraniu</td><td><button type="button" onclick="nvs('wgranie')">Przy najblizszym wgraniu</button> <button type="button" onclick="nvs('nie')">Zdejmij znacznik</button> <span style="color:#aaa">(parowania BT, certyfikat HTTPS, licznik restartow; konfiguracja zostaje)</span></td></tr>
+ <tr><td>Kontrola plytki przed wgraniem</td><td><select id="sPl"><option value="1">tak - firmware z pakietu musi byc tym, co zglasza wezel (np. heltec-v4)</option><option value="0">nie - bez sprawdzania (np. inny wezel)</option></select>
+   <button type="button" onclick="act('Zapomniec wezel? Usuwa historie wgran, ostatnia wersje firmware (ochrona przed starsza), nazwe firmware wezla, logi i starty wezla. Zostaja ustawienia, zdarzenia Pico i pakiet. Uzyj po przelozeniu Pico do innego wezla.','/wezel_zapomnij')" style="padding:4px 10px;background:#a33;color:#fff">Zapomnij wezel</button></td></tr>
+ <tr><td>Straznik wersji</td><td><select id="sSw"><option value="1">tak - obnizona wersja bez zgody: Pico przywraca program z pakietu (domyslnie)</option><option value="0">nie - tylko zapis</option></select> <span style="color:#aaa">(celowe obnizenie z telefonu: najpierw DOWNGRADE na Pico)</span></td></tr>
+ <tr><td>Tryb awaryjny wezla</td><td><button type="button" onclick="awStop()">Przerwij</button> <span style="color:#aaa">(petla restartow / wezel bez programu: program, kasowanie NVS, pelna instalacja - po obnizeniu wersji najpierw NVS; stan w wierszu Naprawy)</span></td></tr>
+ <tr><td>Wzorzec startu wezla</td><td><button type="button" onclick="wzNowo()">Ucz od nowa</button> <span style="color:#aaa">(stan w wierszu Naprawy; po zmianie wersji firmware Pico uczy sie sam z 3 dobrych startow)</span></td></tr>
+ <tr><td>Pin resetu wezla</td><td><input id="sRp" type="hidden" value="22"><b>GP22 (pin 29)</b> <span style="color:#aaa">(staly)</span><br>
+   <select id="sRh"><option value="0">impuls 0 V (stan niski, domyslnie) - np. TPS2553 (EN aktywne wysokim): odciecie zasilania wezla</option><option value="1">impuls 3,3 V (stan wysoki) - np. tranzystor/MOSFET zwiera RST wezla albo TPS2552D (EN aktywne niskim): odciecie zasilania</option></select>
+   czas impulsu <input id="sRs" type="number" min="1" max="60" style="width:45px"> s<br>
+   <span style="color:#aaa">Poza impulsem pin trzyma stan przeciwny. Zajete: Modbus GP0-2, zew. flash GP4-7, termostat GP15, Ethernet W5500-mini GP8-13, HAT W5100S GP16-21</span></td></tr>
+ </table>
+ <p style="color:#aaa;font-size:12px">Straznik (brak odpowiedzi): po tylu minutach ciszy na USB Pico pyta wezel przez API; gdy milczy - restart hosta USB, reset RTS, na koncu impuls na pinie resetu (max 3 na dobe).<br>
+ Tryb awaryjny (petla restartow, wezel bez programu) i straznik dzialaja juz teraz. Poziomy ochrony: MIN - tylko zapis; SREDNI - naprawy podstawowe; MAX - naprawa stopniowa z pakietu (program, konfiguracja, pelna instalacja); WYLACZONA - nic. Na razie poziomy tylko zapisuja, co by zrobily (wiersz Naprawy, zdarzenia [NAPRAWA]). Naprawy samego Pico dzialaja zawsze.</p>
+ </details>
+ <details class="sek"><summary>Logi wezla i maile</summary>
+ <table>
+ <tr><td>Syslog (zdarzenia Pico)</td><td><input id="sSl" maxlength="63" placeholder="np. 192.168.1.10 albo nas.lan:514 (puste = wylaczony)" style="width:260px"> <span style="color:#aaa">(UDP 514, tylko LAN/VPN, bez szyfrowania; kazda linia zdarzen Pico od razu; zwykle logi wezla nie)</span></td></tr>
+ <tr><td>Prywatnosc w logach</td><td><select id="sPrv"><option value="1">hasla, PIN, klucze i adresy e-mail gwiazdkami (zalecane)</option><option value="2">jak wyzej + nazwy domen (poczta, syslog, MQTT) i sieci Wi-Fi</option><option value="0">wylaczona - pelny tekst</option></select></td></tr>
+ <tr><td>Syslog: starty wezla</td><td><select id="sSls"><option value="1">wysylaj - pelny tekst kazdego startu wezla (linie z [START])</option><option value="0">nie wysylaj - tylko podsumowanie w zdarzeniach</option></select></td></tr>
+ <tr><td colspan="2"><hr style="border:0;border-top:1px solid #555;margin:4px 0"></td></tr>
+ <tr><td>Zapis logow wezla do flasha</td><td><select id="sLf"><option value="1">tak - skompresowane, zajmuja wolne miejsce (najstarsze usuwane, takze przed pakietem)</option><option value="0">nie - tylko RAM (ostatnie 96 KB)</option></select></td></tr>
+ <tr><td>Filtr logow (nie zapisuj do flasha)</td><td><input id="sLfl" maxlength="200" style="width:95%" placeholder="puste = pelne logi; fragmenty po ; np. Packet RX:;Packet TX:"></td></tr>
+ <tr><td>security.debug_log_api_auto_enabled</td><td><select id="sLa"><option value="1">tak - Pico sam wlacza debug_log_api_enabled w wezle (logi plyna tez w trybie API; jednorazowy restart wezla)</option><option value="0">nie</option></select></td></tr>
+ <tr><td>Log wezla: wpisy MQTT</td><td><select id="sLm"><option value="1">pomijaj (linie z "MQTT" nie trafiaja do logu - te dane i tak sa u brokera)</option><option value="0">zapisuj</option></select></td></tr>
+ <tr><td>Log wezla: "No channel found"</td><td><select id="sLn"><option value="0">zapisuj</option><option value="1">pomijaj (pakiety kanalow, do ktorych wezel nie ma klucza - "No channel found for decoding"; ich odbior/przekazanie radiowe zostaje w logu)</option></select></td></tr>
+ <tr><td colspan="2"><hr style="border:0;border-top:1px solid #555;margin:4px 0"></td></tr>
+ <tr><td>Logi mailem: modul</td><td><select id="sMon"><option value="0">wylaczony - zadnych maili (pola ponizej nieuzywane)</option><option value="1">wlaczony - wymaga serwera, loginu, hasla i odbiorcy</option></select></td></tr>
+ <tr><td>Logi mailem: serwer SMTP (TLS)</td><td><input id="sMs" maxlength="100" style="width:95%" placeholder="np. smtp.gmail.com (port 465) albo serwer:port"></td></tr>
+ <tr><td>Logi mailem: login (adres nadawcy)</td><td><input id="sMl" maxlength="100" style="width:95%" placeholder="np. pico.komin@gmail.com - najlepiej osobna skrzynka"></td></tr>
+ <tr><td>Logi mailem: haslo</td><td><input id="sMh" type="password" maxlength="100" style="width:95%" placeholder="haslo aplikacji skrzynki (puste = bez zmian)"></td></tr>
+ <tr><td>Logi mailem: do kogo</td><td><input id="sMd" maxlength="150" style="width:95%" placeholder="adres odbiorcy (kilka po przecinku)"></td></tr>
+ <tr><td>Logi mailem: komplet</td><td><select id="sMo"><option value="7">po restarcie wezla i co tydzien</option><option value="1">po restarcie wezla i codziennie</option><option value="0">tylko po restarcie wezla</option><option value="-2">bez kompletow - tylko nowe logi (po 1/3 miejsca i przed rotacja, kazdy fragment raz)</option><option value="-1">automatycznie nic - tylko na zadanie</option></select> (log wezla jako ZIP idzie tez sam, gdy zbierze sie 1/3 miejsca na logi; na zadanie: przycisk, LoRa WYSLIJ_LOGI, skrypt --logi-mail)</td></tr>
+ <tr><td>Mail: alarm logowania</td><td><select id="sMa"><option value="1">tak - mail po blednym hasle albo dostepie spoza listy IP (z adresem IP)</option><option value="0">nie</option></select></td></tr>
+ </table>
+ </details>
+ <details class="sek"><summary>Pico: zewnetrzny flash, zasoby, zasilanie</summary>
+ <table>
+ <tr><td>Zewnetrzny flash (GP4-GP7)</td><td><select id="sZf"><option value="1">AUTO - uzywany, gdy wykryty i sprawny</option><option value="0">WYL - nieuzywany, wyczyszczony (pakiety i stare logi na ukladzie kasowane)</option></select>
+   SPI <select id="sXs"><option value="4">4 MHz (dlugie przewody)</option><option value="10">10 MHz (dluzsze przewody)</option><option value="20">20 MHz (domyslnie)</option><option value="30">30 MHz (bardzo krotkie sciezki)</option></select>
+   <button onclick="act('Test zewnetrznego flasha? (przy bledzie Pico sformatuje uklad; wynik OK wlacza go)','/xftest')">Wykryj / test zew. flash</button><br><span id="xfSt" style="color:#aaa"></span></td></tr>
+ <tr><td>Ostrzezenia zasobow przez LoRa</td><td><select id="sZl"><option value="1">tak - alarm (malo RAM, wyciek, przeciazenie, malo flasha) idzie na kanal komend</option><option value="0">nie - tylko wpis w zdarzeniach (stan: komenda ZASOBY)</option></select></td></tr>
+ <tr><td>Korekta napiecia (V)</td><td><input id="sVk" style="width:60px"> <span style="color:#aaa">(dodawana do pomiaru VSYS, -1.00 do 1.00; zmierz multimetrem)</span></td></tr>
+ <tr><td>Prog niskiego napiecia (V)</td><td><input id="sVp" style="width:60px"> <span style="color:#aaa">(0 = wylaczony, np. 4.60 - ostrzezenie w zdarzeniach i LoRa)</span></td></tr>
+ </table>
+ </details>
+ <details class="sek"><summary>POWMAN (gleboki sen Pico)</summary>
+ <table>
+ <tr><td>POWMAN pobudka</td><td><input id="sPmT" style="width:90px"> <span style="color:#aaa">(0 = bez timera, 12 = co 12 h, 6,18 = o godzinach, 30m = co 30 min, min. 5m)</span></td></tr>
+ <tr><td>POWMAN czuwanie (min)</td><td><input id="sPmC" type="number" min="1" max="240" style="width:60px">
+   <span id="pmSt" style="color:#aaa"></span> <button onclick="act('Wylaczyc tryb POWMAN (Pico zostanie wlaczone na stale)?','/pm_off')">Wylacz POWMAN</button></td></tr>
+ </table>
+ <p style="color:#aaa;font-size:12px">POWMAN (gleboki sen Pico, ok. 0,3-1 mA): wlaczasz komenda LoRa USPIJ_POWMAN, potem USPIJ_POWMAN:TAK. Pico budzi sie timerem
+ (POWMAN pobudka) na czas czuwania (Wi-Fi i LoRa dzialaja, sprawdza wezel, potem znow spi) albo stanem wysokim na GP14 (wtedy tryb sie wylacza).
+ Wylaczenie: WLACZ_PICO w czasie czuwania, przycisk obok, BOOTSEL gdy Pico nie spi. Tryb przetrwa zanik zasilania.</p>
+ </details>
+ <details class="sek"><summary>Termostat (GP15)</summary>
+ <table>
+ <tr><td>Termostat GP15 (pin 20): zrodlo</td><td><select id="sTz" onchange="ustWidok()"><option value="0">wylaczony (pin wolny)</option><option value="1">temperatura Pico (uklad RP2350 + poprawka)</option><option value="2">czujnik wezla (telemetria srodowiskowa)</option><option value="3">odczyt Modbus (nr ponizej)</option></select></td></tr>
+ <tbody id="termSek">
+ <tr><td>Termostat: zalacz przy / wylacz przy (C)</td><td><input id="sTa" style="width:55px;min-width:0"> / <input id="sTw" style="width:55px;min-width:0"> <span style="color:#aaa">(zalacz nizej niz wylacz = grzalka, np. 2 / 5; zalacz wyzej = wentylator, np. 35 / 30)</span></td></tr>
+ <tr><td>Termostat: brak odczytu</td><td>po <input id="sTb" type="number" min="1" max="1440" style="width:55px"> min wyjscie <select id="sTbz"><option value="0">wylaczone</option><option value="1">zalaczone</option></select></td></tr>
+ <tr><td>Termostat: wyjscie / offset czujnika Pico</td><td><select id="sTn"><option value="0">zalaczone = stan wysoki (MOSFET)</option><option value="1">zalaczone = stan niski (modul przekaznika)</option></select> offset <input id="sTp" style="width:50px;min-width:0"> C <span style="color:#aaa">(czujnik Pico mierzy uklad, nie powietrze - zwykle 5-15 C za wysoko; offset = termometr - Pico)</span></td></tr>
+ <tr id="tmRow"><td>Termostat z Modbus</td><td>odczyt nr <select id="sTm" style="min-width:0"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select> <span style="color:#aaa">(gdy zrodlo termostatu = odczyt Modbus)</span></td></tr>
+ </tbody></table>
+ </details>
+ <details class="sek"><summary>Modbus RS485</summary>
+ <table>
+ <tr><td>Modbus RS485<br><span style="color:#aaa">GP0 TX, GP1 RX, GP2 DE/RE</span></td><td><select id="sMbo" onchange="ustWidok()"><option value="0">wylaczony</option><option value="1">wlaczony</option></select>
+   <select id="sMbb" style="min-width:0"><option>2400</option><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select> bit/s (8N1),
+   odpytywanie co <input id="sMbt" type="number" min="5" max="3600" style="width:60px"> s, do sieci co <input id="sMbw" type="number" min="0" max="1440" style="width:60px"> min <span style="color:#aaa">(0 = tylko strona, LoRa MODBUS i termostat)</span></td></tr>
+ <tbody id="mbSek">
+ <tr><td colspan="2" style="white-space:normal;width:auto"><b style="font-size:13px">Odczyty</b><table id="mbt" style="border-collapse:collapse"></table>
+   <div style="margin:4px 0"><button type="button" onclick="mbDodaj()">+ Dodaj odczyt</button> &nbsp; Szablon <select id="mbSz" style="min-width:0"><option value="">(wybierz)</option><option value="sdm120">licznik SDM120</option><option value="xymd02">czujnik XY-MD02 (temp./wilg.)</option></select>
+   adres urzadzenia <input id="mbSa" value="1" style="width:40px;min-width:0"> <button type="button" onclick="mbSzablon()">Wstaw do wolnych wierszy</button></div></td></tr>
+ </tbody></table>
+ </details>
+ <button onclick="zapiszUst()" style="padding:6px 14px">Zapisz</button>
+ <button onclick="act('Przywrocic WSZYSTKIE ustawienia domyslne (AP, hasla, kanal) i zrestartowac Pico?','/settings_reset')" style="padding:6px 14px;background:#a33;color:#fff">Ustawienia domyslne</button>
+ <p style="color:#aaa;font-size:12px">W trybie STA, gdy Pico nie polaczy sie z siecia w 30 s, uruchomi AP. Krotkie nacisniecie BOOTSEL restartuje wezel; przytrzymanie 30 s przywraca ustawienia domyslne Pico.</p>
+</div>
+<div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0">
+<button onclick="act('Zrestartowac host USB w Pico?','/reinit')" style="padding:6px 14px">Restart hosta USB</button>
+<button onclick="act('Zresetowac wezel ESP32-S3?','/hreset')" style="padding:6px 14px">Reset ESP32-S3 (RTS)</button>
+<button id="bRst" onclick="act('Wyslac impuls resetu na '+rstFiz+'? Uklad podlaczony do pinu zresetuje wezel (np. odetnie mu zasilanie na '+rstSek+' s).','/rst_test')" style="padding:6px 14px">Reset wezla</button>
+<button onclick="act('Przelaczyc ESP32-S3 w bootloader? Wezel przestanie dzialac do resetu.','/hboot')" style="padding:6px 14px">ESP32-S3 w bootloader</button>
+<button onclick="nvs('teraz')" style="padding:6px 14px">Kasuj NVS wezla</button>
+<button id="bPort" onclick="portWezla()" style="padding:6px 14px;background:#456;color:#fff">Port wezla 4403</button>
+<span id="apBtn"></span>
+<button id="apOff" onclick="act('Wylaczyc tymczasowy tryb AP i wrocic do trybu z ustawien? Jesli w ustawieniach jest STA, ta strona przestanie dzialac pod 192.168.4.1.','/ap_off')" style="padding:6px 14px;background:#c60;color:#fff;display:none">Koniec trybu AP (wroc do ustawien)</button>
+<button onclick="act('Uruchomic test bootloadera? Wezel na chwile przestanie dzialac.','/chiptest')" style="padding:6px 14px;background:#ff0">Test bootloadera</button>
+<button onclick="act('Zrestartowac Pico? Strona wroci po ok. 10 s.','/pico_reboot')" style="padding:6px 14px;background:#a33;color:#fff">Restart Pico</button>
+</div>
+<div style="border:1px solid #666;border-radius:5px;padding:6px 10px;margin:8px 0;max-width:1000px">
+<div id="pkl" style="min-height:2.6em"><b>Pakiety na Pico:</b> wczytywanie...</div>
+<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;padding-top:6px;border-top:1px solid #555">
+<button id="bDg" onclick="this.dataset.on?act('Wylaczyc zgode na downgrade? Starsza wersja (wezla albo Pico) znow bedzie odrzucana.','/downgrade'):act('Wlaczyc zgode na downgrade? Pozwala RAZ wgrac starsza wersje (wezla albo Pico) przez 24 h.','/downgrade')" style="padding:6px 14px;background:#655;color:#fff">Pozwol na downgrade (24 h)</button>
+<button id="bIp" onclick="innaPlytka()" style="padding:6px 14px;background:#655;color:#fff">Pozwol na inna plytke (1 h)</button>
+</div></div>
+<div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0">
+<a id="dl6" href="#" style="padding:6px 14px;background:#0a0;color:#fff;text-decoration:none;border-radius:3px;font-size:13px;font-family:sans-serif" title="caly log z flasha (duzy, dluzej)">Pobierz log wezla - calosc</a>
+<a id="dl1" href="#" style="padding:6px 14px;background:#060;color:#fff;text-decoration:none;border-radius:3px;font-size:13px;font-family:sans-serif" title="tylko to, czego jeszcze nie pobrano ze strony">Pobierz log wezla - nowe</a>
+<a id="dl5" href="#" style="padding:6px 14px;background:#2a6f6f;color:#fff;text-decoration:none;border-radius:3px;font-size:13px;font-family:sans-serif">Pobierz starty wezla</a>
+<a id="dl2" href="#" style="padding:6px 14px;background:#06a;color:#fff;text-decoration:none;border-radius:3px;font-size:13px;font-family:sans-serif">Pobierz zdarzenia Pico</a>
+<a id="dl4" href="#" style="padding:6px 14px;background:#748;color:#fff;text-decoration:none;border-radius:3px;font-size:13px;font-family:sans-serif">Pobierz skrypt wyslij_firmware.py</a>
+<button onclick="act('Wyslac teraz wszystkie logi mailem (log wezla, zdarzenia Pico, starty wezla)?','/mail_wyslij')" style="padding:6px 14px;background:#486;color:#fff;font-size:13px;font-family:sans-serif;border:none;border-radius:3px;cursor:pointer">Wyslij logi mailem</button>
+</div>
+<p>
+<button id="bp" onclick="tg('p')" style="padding:6px 14px">Zdarzenia Pico: START</button>
+<button id="bl" onclick="tg('l')" style="padding:6px 14px">Log ESP32-S3: START</button>
+<button onclick="zapZapisz()" style="padding:6px 14px" title="Wszystko, co przyszlo do podgladu od START (takze po zawieszeniu lub restarcie Pico)">Zapisz podglad</button>
+<button onclick="zapCzysc()" style="padding:6px 14px">Wyczysc zapis podgladu</button>
+<span id="zapInfo" style="color:#aaa"></span>
+<span style="color:#aaa">(podglad wylaczony = mniej obciazenia Pico; Pico i tak zbiera logi w pamieci)</span>
+</p>
+<b>Zdarzenia Pico:</b>
+<pre id="plog" style="background:#001;color:#ff0;height:18vh;overflow-y:scroll;padding:10px;font-size:12px">(podglad zatrzymany)</pre>
+<b>Log (ESP32-S3 + Pico):</b>
+<pre id="log" style="background:#000;color:#0f0;height:55vh;overflow-y:scroll;padding:10px;font-size:12px">(podglad zatrzymany)</pre>
+<script src="/l.js"></script>
+<script>
+if(!sessionStorage.getItem('pk')) location.replace('/');   // bez logowania - mala strona logowania
+let on = {p:false, l:false};
+function tg(k){
+  on[k] = !on[k];
+  document.getElementById(k=='p'?'bp':'bl').textContent =
+    (k=='p'?'Zdarzenia Pico: ':'Log ESP32-S3: ') + (on[k]?'STOP':'START');
+  const e=document.getElementById(k=='p'?'plog':'log'), d=new Date(), z=n=>String(n).padStart(2,'0');   // od 1.02.q: znacznik zatrzymania/wznowienia
+  if(!e.textContent.startsWith('(podglad')){ e.insertAdjacentHTML('beforeend','<b style="color:'+(on[k]?'#4c4':'#f44')+'">---- podglad '+(on[k]?'wznowiony':'zatrzymany')+' '+z(d.getHours())+':'+z(d.getMinutes())+':'+z(d.getSeconds())+' ----</b>\n'); e.scrollTop=e.scrollHeight; }
+}
+function czas(){ const d=new Date(), z=n=>String(n).padStart(2,'0');
+  return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+':'+z(d.getMinutes()); }
+let infoN=0, lastFl='', infoOn=false, progHidden=false, progTimer=null;
+// Od 1.01: tablica stanu - ocena i progi liczy Pico (wiersze "@" w /status), strona tylko rysuje
+const KOL=['#2a6','#d90','#d33','#666'], KNZ={W:'Wezel',S:'Siec',P:'Pico',M:'Pamiec',O:'Ochrona',Z:'Zagrozenia'};
+function stZnak(t){ return hEsc(t).replace(/(\d) C(?=$|[\s,|)<\x02])/g,'$1 \u00b0C')     // stopnie tylko na stronie (Pico wysyla ASCII)
+  .replace(/\x01([123])([^\x03]*)\x03([^\x02]*)\x02/g,(m,l,w,x)=>'<span title="'+w+'" style="background:'+KOL[+l]+';color:#fff;padding:0 4px;border-radius:3px">'+x+'</span>'); }
+let stOn=false, tWyb='';
+const STDUB=['pakiet: ','ESP32-S3:','FLASH:','Pico:','IP ','Ethernet','temp Pico','zasilanie','start Pico','RAM','petle','zew. flash','logi','wersja Pico'];   // od 1.04.b: pola juz widoczne w wierszach stanu
+function togSt(){ stOn=!stOn; document.getElementById('st').style.display=stOn?'block':'none'; document.getElementById('rowsDet').style.display=stOn?'block':'none'; document.getElementById('stBtn').textContent='Szczegoly stanu: '+(stOn?'UKRYJ':'POKAZ'); }
+function hEsc(t){ return t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function stanRys(L){
+  const T=L.filter(l=>l.indexOf('@T\t')==0).map(l=>l.split('\t')), R=L.filter(l=>l.indexOf('@R\t')==0).map(l=>l.split('\t'));
+  const tl=document.getElementById('tiles'); if(!T.length){ tl.innerHTML=''; return false; }
+  tl.innerHTML=T.map(t=>{ const lv=+t[2]||0, c=KOL[lv]||KOL[3];
+    return '<div onclick="tKlik(\''+t[1]+'\')" title="'+hEsc(t[4]||'')+'" data-w="'+hEsc(t[4]||'')+'" id="t_'+t[1]+'" style="cursor:pointer;background:#1b1b1b;border-left:6px solid '+c+
+      ';padding:3px 10px;min-width:110px;border-radius:3px'+(tWyb==t[1]?';outline:1px solid '+c:'')+'"><span style="font-size:11px;color:#999">'+(KNZ[t[1]]||t[1])+
+      '</span><br><b style="color:'+(lv&&(t[3]||'').indexOf('\x01')<0?c:'#eee')+'">'+stZnak(t[3]||'').split(' | ').map((x,i)=>i?'<span style="font-size:12px;font-weight:normal;color:#aaa">'+x+'</span>':x).join('<br>')+'</b></div>'; }).join('');
+  // od 1.02.t: stale widoczne tylko Wezel i Naprawy; Siec, Pico i Logi w "Szczegoly stanu" (sa tez w kafelkach) - chyba ze maja ostrzezenie
+  const wR=r=>'<div><b style="color:#9bd">'+hEsc(r[1])+':</b> '+stZnak(r.slice(2).join(' '))+'</div>', zaw=r=>r[1]=='Wezel'||r[1]=='Naprawy'||r.slice(2).join(' ').indexOf('\x01')>=0;
+  document.getElementById('rows').innerHTML=R.filter(zaw).map(wR).join('');
+  document.getElementById('rowsDet').innerHTML=R.filter(r=>!zaw(r)).map(wR).join('');
+  if(tWyb){ const e=document.getElementById('t_'+tWyb); const w=document.getElementById('tWhy'); w.textContent=e&&e.dataset.w?(KNZ[tWyb]+': '+e.dataset.w):''; w.style.display=w.textContent?'block':'none'; }
+  return true;
+}
+function tKlik(k){ tWyb = tWyb==k ? '' : k; const w=document.getElementById('tWhy'), e=document.getElementById('t_'+k);
+  w.textContent = tWyb && e && e.dataset.w ? KNZ[k]+': '+e.dataset.w : (tWyb ? KNZ[k]+': bez uwag' : ''); w.style.display=tWyb?'block':'none';
+  document.querySelectorAll('#tiles>div').forEach(d=>d.style.outline = d.id=='t_'+tWyb ? '1px solid #aaa' : ''); }
+function togInfo(){ infoOn=!infoOn; document.getElementById('info').style.display=infoOn?'block':'none';
+  document.getElementById('infoBtn').textContent='Informacja o wersjach: '+(infoOn?'UKRYJ':'POKAZ'); if(infoOn) loadInfo(); }
+// Czytelny opis etapu wgrywania (prawy gorny rog)
+function etap(m){
+  const t=[['Kasowanie','Formatuje ESP32-S3'],['Zapis factory','Wgrywam firmware (factory)'],['Zapis ota','Wgrywam OTA'],
+    ['Zapis littlefs','Wgrywam LittleFS'],['Zapis ','Wgrywam'],['Weryfikacja MD5','Sprawdzam sume kontrolna'],['bootloader','Wchodze w bootloader ESP32-S3'],
+    ['Restart do nowego','Uruchamiam nowy firmware'],['pierwszy start','Czekam na start wezla (klucze)'],['Czekam','Czekam na wezel'],
+    ['Polaczenie API','Lacze sie z wezlem'],['Konfiguracja','Wgrywam konfiguracje'],['Wznowienie','Wznawiam konfiguracje']];
+  for(const [k,v] of t) if(m.indexOf(k)>=0) return v;
+  return m;
+}
+async function prog(){
+  try{
+    const [st,pct,msg] = (await (await F('/fw_status')).text()).split('|');
+    const b=document.getElementById('prog');
+    const ok=st==='OK', err=st==='BLAD';
+    if(!ok && !err) progHidden=false;
+    if(st==='BRAK' || ((ok||err) && progHidden)){ b.style.display='none'; return; }
+    if((ok||err) && !progTimer) progTimer=setTimeout(()=>{ progHidden=true; progTimer=null; b.style.display='none'; }, 5000);
+    b.style.display='block';
+    b.style.borderColor = ok?'#4c4':err?'#f44':'#58f';
+    document.getElementById('progT').textContent = ok?'Wszystko OK':err?'BLAD':etap(msg)+' ('+pct+'%)';
+    document.getElementById('progB').style.width = pct+'%';
+    document.getElementById('progB').style.background = err?'#f44':'#4c4';
+    document.getElementById('progM').textContent = msg;
+  }catch(e){}
+}
+const INF_W={PICO:'Pico',LORA:'LoRa',USB:'USB',OTA:'OTA',MQTT:'MQTT',NVS:'NVS',API:'API',ESP32:'ESP32'};
+function infoNagl(h){ return h.split(' ').map((w,i)=>INF_W[w]||(i?w.toLowerCase():w[0]+w.slice(1).toLowerCase())).join(' '); }
+async function loadInfo(){ try{ const t=await (await F('/info')).text();   // od 1.02.s: zwykla czcionka, tytuly sekcji jak etykiety stanu
+  document.getElementById('info').innerHTML=t.replace(/\nWEZEL TERAZ[^\n]*\n[^\n]*\n/,'').split('\n').map(l=>{ const m=l.match(/^([A-Z][A-Z0-9]+(?: [A-Z][A-Z0-9]+)*)(?=:|\s\(|\s\d)/);
+    return m ? '<b style="color:#9bd">'+infoNagl(m[1])+'</b>'+hEsc(l.slice(m[1].length)) : hEsc(l); }).join('\n'); }catch(e){} }
+// Logowanie (od 0.29): haslo wysylane raz, potem sesja w ciasteczku (wygasa po 30 min bezczynnosci)
+let LIC=Date.now();                                    // licznik podpisanych zadan (rosnacy)
+const PN=['X-Offset','X-Chunk-CRC','X-Chunk-SHA','X-Total-Size','X-Total-CRC','X-Target','X-Time'];   // jak PODP_NAGL w Pico
+function podpisz(met,url,body,hd){ const k=sessionStorage.getItem('pk'); if(!k) return {};
+  const u=new URL(url,location.href), a=[]; LIC++;
+  u.searchParams.forEach((v,n)=>a.push([n,v])); if(body instanceof URLSearchParams) body.forEach((v,n)=>a.push([n,v]));
+  a.sort((x,y)=>x[0]<y[0]?-1:x[0]>y[0]?1:0);
+  let m=met+'\n'+u.pathname+'\n'+LIC+'\n'; for(const [n,v] of a) m+=n+'='+v+'\n';
+  for(const n of PN){ const v=hd&&hd[n]; if(v) m+=n+':'+v+'\n'; }
+  return {'X-Sid':sessionStorage.getItem('sid')||'','X-Licznik':String(LIC),'X-Podpis':HX(hmac(UH(k),TE(m)))}; }
+async function F(url, opt, raz){ opt=opt||{}; opt.credentials='same-origin';
+  const h0=opt.h0||opt.headers||{}; opt.h0=h0;
+  opt.headers=Object.assign({},h0,podpisz((opt.method||'GET').toUpperCase(),url,opt.body,h0));
+  const r=await fetch(url,opt);
+  if(r.status==401&&!raz){ const t=await r.clone().text();       // licznik odrzucony (zadania rownolegle) - jedno ponowienie z nowym licznikiem
+    if(t.indexOf('licznik')>=0){ LIC=Math.max(LIC,Date.now()); return F(url,opt,1); } }
+  return r; }
+function zCzasem(n){ const d=new Date(), z=x=>String(x).padStart(2,'0'), k=n.lastIndexOf('.');   // nazwa z data i godzina - bez "(1)" w przegladarce
+  const t='_'+d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+'_'+z(d.getHours())+'-'+z(d.getMinutes())+'-'+z(d.getSeconds());
+  const h=picoNazwa ? '_'+picoNazwa+'.local' : '';   // nazwa Pico (mDNS) - wiadomo, z ktorego Pico plik
+  return k<0 ? n+h+t : n.slice(0,k)+h+t+n.slice(k); }
+var picoNazwa='';
+async function pobierz(url,nazwa){ const r=await F(url); if(r.status==401){ pokazLogin(); return; }
+  if(r.status!=200){ alert(await r.text()); return; }
+  const b=await r.blob(), cd=r.headers.get('Content-Disposition')||'', m=cd.match(/filename=\x22?([^\x22;]+)/), a=document.createElement('a');
+  if(!b.size){ alert('Plik jest pusty - Pico nie mialo nic do wyslania (sprobuj za chwile)'); return; }
+  const nm=m?m[1]:nazwa; a.href=URL.createObjectURL(b); a.download=/\.py$/.test(nm)?nm:zCzasem(nm); document.body.appendChild(a); a.click();   // od 0.97.u: skrypt .py zawsze pod wlasna nazwa
+  setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },60000); }
+async function pobierzLog(caly){                     // log wezla: ZIP z Pico (male), rozpakowanie w przegladarce do jednego .txt; od 1.06 domyslnie od ostatniego pobrania
+  const r=await F('/download_flash_zip'+(caly?'':'?nowe=1&kto=s')); if(r.status==401){ pokazLogin(); return; }
+  if(r.status==204){ alert('Brak nowych wpisow od ostatniego pobrania ze strony (caly log: przycisk "calosc")'); return; }
+  if(r.status!=200){ alert(await r.text()); return; }
+  const luka=r.headers.get('X-Log-Luka');
+  const buf=new Uint8Array(await r.arrayBuffer()); let wyn=null, nazwa='pico_log_wezla.txt';
+  if(buf.length<4 || buf[0]!=0x50 || buf[1]!=0x4b) wyn=new Blob([buf],{type:'text/plain'});   // logi tylko w RAM: zwykly tekst
+  else try{
+    if(typeof DecompressionStream=='undefined') throw 0;
+    const dv=new DataView(buf.buffer), cz=[]; let p=0;
+    while(p+30<=buf.length && dv.getUint32(p,true)==0x04034b50){
+      const cs=dv.getUint32(p+18,true), od=p+30+dv.getUint16(p+26,true)+dv.getUint16(p+28,true);
+      cz.push(await new Response(new Blob([buf.subarray(od,od+cs)]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      p=od+cs; }
+    wyn=new Blob(cz,{type:'text/plain'});
+  }catch(e){ wyn=new Blob([buf],{type:'application/zip'}); nazwa='pico_log_wezla.zip'; }   // stara przegladarka: zapis ZIP
+  if(!wyn.size){ alert('Log wezla jest pusty - Pico nie mialo nic do wyslania (np. zaraz po starcie albo w trakcie sesji 4403)'); return; }
+  const a=document.createElement('a'); a.href=URL.createObjectURL(wyn); a.download=zCzasem(caly?nazwa:nazwa.replace('.txt','_nowe.txt').replace('.zip','_nowe.zip')); document.body.appendChild(a); a.click();
+  setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },60000);
+  if(luka) alert('Uwaga: czesc logu zostala usunieta (rotacja na flashu) zanim ja pobrano - w pliku jest dziura na poczatku'); }
+function pokazLogin(){ sessionStorage.removeItem('pk'); location.replace('/'); }   // sesja wygasla -> mala strona logowania
+async function zmienHasla(){
+  const g=id=>document.getElementById(id).value, e=document.getElementById('zerr');
+  if(g('zT1').length<12){ e.textContent='Haslo strony za krotkie ('+g('zT1').length+'/12 znakow)'; return; }
+  if(g('zA1').length<12){ e.textContent='Haslo AP (Wi-Fi Pico) za krotkie ('+g('zA1').length+'/12 znakow)'; return; }
+  if(g('zT1')!=g('zT2')){ e.textContent='Hasla strony sie roznia'; return; }
+  if(g('zA1')!=g('zA2')){ e.textContent='Hasla AP sie roznia'; return; }
+  let nt; try{ nt=nowyTok(g('zT1')); }catch(x){ e.textContent=x.message; return; }
+  const r=await F('/settings',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams(Object.assign({ap_pass:g('zA1')},nt))});
+  const t=await r.text();
+  if(r.status!=200){ e.textContent=t; return; }
+  alert(t+'\n\nZaloguj sie nowym haslem strony. Skrypt sam zapyta o nowe haslo. Do sieci AP Pico laczysz sie odtad nowym haslem Wi-Fi.');
+  location.reload();
+}
+function pokazSol(){ const s=sessionStorage.getItem('sol'), el=document.getElementById('solTxt'); if(el) el.textContent=s?('Pico '+(sessionStorage.getItem('pid')||'?')+', sol hasla: '+s):''; }
+window.addEventListener('load',pokazSol);
+async function logout(){ try{ await F('/logout',{method:'POST'}); }catch(e){} sessionStorage.removeItem('pk'); sessionStorage.removeItem('sid'); sessionStorage.removeItem('sol'); alert('Wylogowano.'); location.reload(); }
+function ochrPodp(v){ const m={'3':'0','0':'0','1':'15','2':'10'}; const e=document.getElementById('sOdp'); if(e&&m[v]!==undefined) e.value=m[v]; }   // od 1.06.b: poziom podpowiada czas straznika ciszy
+function linki(){ [['dl1','/download_flash_zip','pico_log_wezla.zip'],['dl6','/download_flash_zip','pico_log_wezla.zip'],['dl2','/download_pico','pico_zdarzenia.txt'],
+    ['dl5','/download_boot','pico_starty_wezla.txt'],['dl4','/download_script','wyslij_firmware.py']].forEach(([id,u,n])=>{
+    const e=document.getElementById(id); e.href='#'; e.onclick=async ev=>{ ev.preventDefault();
+      if(e.dataset.zajety) return;                       // juz pobiera - kolejne klikniecia ignorowane
+      const t=e.textContent; e.dataset.zajety=1; e.style.opacity=.45; e.style.cursor='wait'; e.textContent='Przygotowuje plik...';
+      try{ if(id=='dl1'||id=='dl6') await pobierzLog(id=='dl6'); else await pobierz(u,n); } catch(x){ alert('Blad pobierania: '+x); }
+      finally{ e.textContent=t; e.style.opacity=''; e.style.cursor=''; delete e.dataset.zajety; } }; }); rstLabel(); }
+async function apWezly(){                         // wezly w AP Pico: przyciski portow 4404+ i przypisywanie
+  try{ const r=await F('/apwez'); if(r.status!=200) return; const L=await r.json(); let h='';
+    for(const w of L){ const opis=w.mac+(w.ip?' '+w.ip:'')+(w.w?'':' (niewidoczny)');
+      if(w.port) h+=' <button onclick="apPort(\''+w.mac+'\','+w.port+')" style="padding:6px 14px;background:'+(w.on?'#585':'#456')+';color:#fff" title="'+opis+(w.on?', otwarty: '+w.on:'')+'">Wezel '+w.port+'</button>';
+      else if(w.m) h+=' <button onclick="apPrzyp(\''+w.mac+'\')" style="padding:6px 10px" title="'+opis+'">Przypisz wezel '+w.mac.slice(-5)+'</button>'; }
+    document.getElementById('apBtn').innerHTML=h;
+    let l=''; for(const w of L) if(w.port) l+='<div>port '+w.port+': '+w.mac+(w.ip?' ('+w.ip+')':' (niewidoczny)')+
+      ' <button onclick="apZapomnij(\''+w.mac+'\','+w.port+')" style="padding:1px 8px">Zapomnij</button></div>';
+    document.getElementById('apLista').innerHTML=l||'brak'; }catch(e){} }
+async function apZapomnij(mac,port){ if(!confirm('Zapomniec wezel '+mac+'?\nPort '+port+' zostanie zwolniony, przekaznik MQTT przestanie go przyjmowac.\nPo ponownym wykryciu mozna go znow przypisac.')) return;
+  const r=await F('/apwez',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({mac:mac,akcja:'usun'})});
+  alert(await r.text()); apWezly(); }
+async function apPrzyp(mac){ if(!confirm('Przypisac wezel '+mac+' do kolejnego wolnego portu (4404+)?')) return;
+  const r=await F('/apwez',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({mac:mac,akcja:'przypisz'})});
+  alert(await r.text()); apWezly(); }
+async function apPort(mac,port){
+  const t=prompt('Wezel '+port+' ('+mac+') - przekierowanie portu '+port+' Pico do wezla (port 4403), tylko siec lokalna.\nCzas: np. 30m, 2h, 1d (max 7d); 0 = wylacz; USUN = zapomnij wezel','2h');
+  if(t===null) return;
+  const r=await F('/apwez',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(t.trim().toUpperCase()=='USUN'?{mac:mac,akcja:'usun'}:{mac:mac,akcja:'czas',czas:t})});
+  alert(await r.text()); apWezly(); }
+async function portWezla(){
+  const bp=document.getElementById('bPort');
+  if(bp && bp.dataset.on){ if(!confirm('Port wezla 4403 jest aktywny ('+bp.title.replace('Port 4403 aktywny, ','')+').\nDezaktywowac teraz? Polaczony klient zostanie rozlaczony, Pico wroci do wlasnego API.')) return;
+    try{ const r=await F('/settings',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({port_wezla:'0'})});
+      if(r.status==401){ pokazLogin(); return; } alert(await r.text()); tick(); }catch(e){ alert('Brak odpowiedzi Pico'); }
+    return; }
+  const t=prompt('Port wezla TCP 4403 - aplikacja Meshtastic / meshtastic --host / VCOM, tylko siec lokalna.\nNa czas sesji Pico wstrzymuje wlasne API i straznika wezla.\nCzas: np. 30m, 2h, 1d (max 7d); 0 = wylacz','2h');
+  if(t===null) return;
+  try{
+    const r=await F('/settings',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({port_wezla:t})});
+    if(r.status==401){ pokazLogin(); return; }
+    alert(await r.text()); tick();
+  }catch(e){ alert('Brak odpowiedzi Pico'); }
+}
+const MBF=['n','a','f','r','t','m','o','p','k','l'], MBD=['','1','4','0','s16','1','0','-','0','0'];
+const MBT=['u16','s16','u32','s32','f32','u32r','s32r','f32r'];
+const MBP=['-','temperature','relative_humidity','barometric_pressure','gas_resistance','voltage','current','iaq','distance','lux','white_lux','ir_lux','uv_lux','wind_direction','wind_speed','weight','wind_gust','wind_lull','radiation','rainfall_1h','rainfall_24h','soil_moisture','soil_temperature'];
+const MBM=[['1000','x1000'],['100','x100'],['10','x10'],['1','x1'],['0.1',':10'],['0.01',':100'],['0.001',':1000']];
+// szablony: nazwa, rejestr (3xxxx/4xxxx), typ, przelicznik, pole
+const MBS={sdm120:[['Napiecie','30001','f32','1','voltage'],['Prad','30007','f32','1000','current'],['Moc W','30013','f32','1','-'],['Czest. Hz','30071','f32','1','-'],['Energia kWh','30073','f32','1','-']],
+  xymd02:[['Temp','30002','s16','0.1','temperature'],['Wilgotnosc','30003','u16','0.1','relative_humidity']]};
+function ustWidok(){ const g=id=>document.getElementById(id), n=g('sNet').value, tz=g('sTz').value;
+  g('ethSek').style.display=(n=='eth'||n=='oba')?'':'none'; g('termSek').style.display=tz!='0'?'':'none';
+  g('tmRow').style.display=tz=='3'?'':'none'; g('mbSek').style.display=g('sMbo').value=='1'?'':'none'; }
+const mbPok=new Set();
+function mbWidok(){ const t=document.getElementById('mbt'); let ile=0;
+  for(let i=1;i<=8;i++){ const on=mbPok.has(i)||document.getElementById('mbn'+i).value.trim()!==''; t.rows[i].style.display=on?'':'none'; if(on) ile++; }
+  t.rows[0].style.display=ile?'':'none'; }
+function mbDodaj(){ for(let i=1;i<=8;i++) if(!mbPok.has(i)&&!document.getElementById('mbn'+i).value.trim()){ mbPok.add(i); mbWidok(); document.getElementById('mbn'+i).focus(); return; }
+  alert('Wszystkie 8 odczytow jest zajetych'); }
+function mbUsun(i){ mbWiersz(i,[]); document.getElementById('mbn'+i).value=''; mbPok.delete(i); mbWidok(); }
+function mbRejTxt(f,r){ r=parseInt(r)||0; return String((f=='3'?(r<=9998?40001:400001):(r<=9998?30001:300001))+r); }
+function mbRejPars(t,f){ t=(t||'').trim(); let v=/^0x/i.test(t)?parseInt(t,16):parseInt(t,10); if(isNaN(v)||v<0) return null;
+  if(v>=300001&&v<=365536) return ['4',v-300001]; if(v>=400001&&v<=465536) return ['3',v-400001];
+  if(v>=30001&&v<=39999) return ['4',v-30001]; if(v>=40001&&v<=49999) return ['3',v-40001];
+  return v<=65535?[f,v]:null; }
+function mbPole(i){ const on=document.getElementById('mbp'+i).value!='-'; ['mbk','mbl'].forEach(k=>document.getElementById(k+i).style.visibility=on?'visible':'hidden'); }
+function mbRej(i){ const e=document.getElementById('mbr'+i), p=mbRejPars(e.value,document.getElementById('mbf'+i).value);
+  e.style.background=p||!e.value.trim()?'':'#633'; if(p&&/^\s*[34]\d{4,5}\s*$/.test(e.value)) document.getElementById('mbf'+i).value=p[0]; }
+function mbPrz(i,w){ const e=document.getElementById('mbm'+i); w=String(parseFloat(w)); if(w=='NaN') w='1';
+  if(![...e.options].some(o=>o.value==w)) e.add(new Option('x'+w,w)); e.value=w; }
+function mbRows(){
+  const t=document.getElementById('mbt'); if(t.rows.length) return;
+  const sel=(id,a,x)=>'<select id="'+id+'" style="min-width:0"'+(x||'')+'>'+a.map(o=>Array.isArray(o)?'<option value="'+o[0]+'">'+o[1]+'</option>':'<option>'+o+'</option>').join('')+'</select>';
+  const inp=(id,w,x)=>'<input id="'+id+'" style="width:'+w+'px;min-width:0"'+(x||'')+'>';
+  let h='<tr style="color:#aaa"><td>nr</td><td>nazwa</td><td>adres</td><td>rejestr</td><td>funkcja</td><td>typ</td><td>przelicznik</td><td>offset</td><td>pole Meshtastic</td><td>kanal</td><td title="wysylac te wartosc w telemetrii do sieci LoRa">do sieci</td><td></td></tr>';
+  for(let i=1;i<=8;i++) h+='<tr><td>'+i+'</td><td>'+inp('mbn'+i,90)+'</td><td>'+inp('mba'+i,35)+'</td><td>'+inp('mbr'+i,60,' placeholder="30001" oninput="mbRej('+i+')"')+'</td><td>'+sel('mbf'+i,[['4','04 (3xxxx)'],['3','03 (4xxxx)']],' onchange="mbRej('+i+')"')+
+    '</td><td>'+sel('mbt'+i,MBT)+'</td><td>'+sel('mbm'+i,MBM)+'</td><td>'+inp('mbo'+i,40)+'</td><td>'+sel('mbp'+i,MBP,' onchange="mbPole('+i+')"')+'</td><td>'+sel('mbk'+i,['0','1','2','3','4','5','6','7'])+'</td><td style="text-align:center"><input type="checkbox" id="mbl'+i+'"></td><td><button type="button" title="usun odczyt" onclick="mbUsun('+i+')" style="padding:0 6px">x</button></td></tr>';
+  t.innerHTML=h; for(let i=1;i<=8;i++) mbPole(i);
+}
+function mbWiersz(i,w){   // w: tablica pol jak w ustawieniach (nazwa;adres;funkcja;rejestr;typ;mnoznik;offset;pole;kanal;do_sieci)
+  MBF.forEach((k,j)=>{ const e=document.getElementById('mb'+k+i); const x=w[j]!==undefined&&w[j]!==''?w[j]:(MBD[j]||'');
+    if(k=='m') mbPrz(i,x); else if(e.type=='checkbox') e.checked=x!=='0'; else e.value=x; });
+  document.getElementById('mbr'+i).value=w[0]?mbRejTxt(document.getElementById('mbf'+i).value,w[3]):''; mbRej(i); mbPole(i); }
+function mbSzablon(){ const s=MBS[document.getElementById('mbSz').value]; if(!s){ alert('Wybierz szablon'); return; }
+  const a=document.getElementById('mbSa').value.trim()||'1'; let i=1, n=0;
+  for(const w of s){ while(i<=8&&document.getElementById('mbn'+i).value.trim()) i++; if(i>8){ alert('Brak wolnych wierszy - wstawiono '+n); return; }
+    const p=mbRejPars(w[1],'4'); mbWiersz(i,[w[0],a,p[0],p[1],w[2],w[3],'0',w[4],'0','0']); mbPok.add(i); n++; i++; }
+  mbWidok();
+}
+function mbZbierz(){ const o={}; if(!document.getElementById('mbt').rows.length) return o; let blad='';
+  for(let i=1;i<=8;i++){ const n=document.getElementById('mbn'+i).value.trim();
+    if(!n){ o['mb'+i]=''; continue; }
+    const p=mbRejPars(document.getElementById('mbr'+i).value,document.getElementById('mbf'+i).value); if(!p){ blad+=' '+i; continue; }
+    const g=k=>{ const e=document.getElementById('mb'+k+i); return e.type=='checkbox'?(e.checked?'1':'0'):e.value.trim().replace(/;/g,''); };
+    o['mb'+i]=[n.replace(/;/g,''),g('a'),p[0],p[1],g('t'),g('m'),g('o')||'0',g('p'),g('k'),g('l')].join(';'); }
+  if(blad) alert('Modbus: zly rejestr w wierszu'+blad+' - ten wiersz nie zostanie zmieniony'); return o; }
+function btnZgody(t){   // od 1.06.d: przyciski zgod pokazuja stan (napis i kolor)
+  const u=(id,re,wl,wyl)=>{ const b=document.getElementById(id); if(!b) return; const m=t.match(re);
+    b.textContent=m?wl+' ('+m[1].trim()+')':wyl; b.style.background=m?'#c60':'#655'; if(m) b.dataset.on='1'; else delete b.dataset.on; };
+  u('bDg',/\| downgrade ([^|\n]*)/,'Wylacz downgrade','Pozwol na downgrade (24 h)');
+  u('bIp',/\| inna plytka ([^|\n]*)/,'Wylacz: inna plytka','Pozwol na inna plytke (1 h)'); }
+async function innaPlytka(){
+  if(document.getElementById('bIp').dataset.on){ if(!confirm('Wycofac zgode na wgranie firmware innej plytki?')) return;
+    try{ const r=await F('/plytka_zgoda?wylacz=1',{method:'POST'}); if(r.status==401){ pokazLogin(); return; } alert(await r.text()); }catch(e){ alert('Brak odpowiedzi Pico'); } return; }
+  let info='';
+  try{ const r=await F('/plytka_zgoda',{method:'POST'}); if(r.status==401){ pokazLogin(); return; } info=await r.text(); }catch(e){ alert('Brak odpowiedzi Pico'); return; }
+  const t=prompt(info+'\n\nZgoda na JEDNO wgranie firmware innego niz zglasza wezel (wazna 1 h, wpis w zdarzeniach, powiadomienie LoRa; to samo: LoRa INNA_PLYTKA:nazwa).\nWpisz nazwe firmware z pakietu, np. heltec-v4:','');
+  if(!t) return;
+  try{ const r=await F('/plytka_zgoda?cel='+encodeURIComponent(t.trim()),{method:'POST'}); alert(await r.text()); }catch(e){ alert('Brak odpowiedzi Pico'); }
+}
+async function naprOdb(){ if(!confirm('Zdjac limit wgran autonaprawy? Pico bedzie moglo znow samo wgrac pakiet (poziom MAX).')) return;
+  const r=await F('/napr_odblokuj',{method:'POST'}); if(r.status==401){ pokazLogin(); return; } alert(await r.text()); }
+async function kopiaPrzywroc(w,b){ if(!w && !confirm('Przywrocic ustawienia wezla z kopii '+(b?'pewnej B (stan sprzed ostatnich zmian)':'biezacej A')+'?\nWezel dostanie zapisane ustawienia, kanaly, moduly, wlasciciela i klucze, potem sie zrestartuje.')) return;
+  const q=[w?'wymus=1':'',b?'pewna=1':''].filter(x=>x).join('&'); const r=await F('/kopia_przywroc'+(q?'?'+q:''),{method:'POST'}); if(r.status==401){ pokazLogin(); return; } const t=await r.text();
+  if(r.status==409 && /innego modelu|wersji/.test(t) && !w){ if(confirm(t+'\n\nPrzywrocic mimo to?')) kopiaPrzywroc(1,b); return; } alert(t); }
+async function kopiaPrzyjmij(){ if(!confirm('Zapisac obecne ustawienia wezla jako kopie teraz (bez czekania 12 h i bez kontroli resetu fabrycznego)?')) return;
+  const r=await F('/kopia_przyjmij',{method:'POST'}); if(r.status==401){ pokazLogin(); return; } alert(await r.text()); }
+async function kopiaUsun(){ if(!confirm('Usunac kopie ustawien wezla z Pico? (kolejna powstanie sama, jesli opcja wlaczona)')) return;
+  const r=await F('/kopia_usun',{method:'POST'}); if(r.status==401){ pokazLogin(); return; } alert(await r.text()); }
+async function nvs(t){ const q={teraz:'Wyczyscic NVS wezla teraz?\nWezel wejdzie na chwile w tryb programowania i sie zrestartuje. Parowania BT trzeba bedzie odnowic, certyfikat HTTPS powstanie od nowa. Konfiguracja Meshtastic zostaje.',
+  wgranie:'Wyczyscic NVS przy najblizszym wgraniu z Pico (w ciagu 24 h, jednorazowo)?\nNajpierw ustaw znacznik, potem wgraj pakiet (np. downgrade).',nie:'Zdjac znacznik kasowania NVS?'};
+  if(!confirm(q[t])) return; const r=await F('/nvs_kasuj?tryb='+t,{method:'POST'}); if(r.status==401){ pokazLogin(); return; } alert(await r.text()); }
+async function awStop(){ if(!confirm('Przerwac tryb awaryjny wezla? Wroca zwykle procedury (straznik, autonaprawa).')) return;
+  const r=await F('/awaria_stop',{method:'POST'}); if(r.status==401){ pokazLogin(); return; } alert(await r.text()); }
+async function wzNowo(){ if(!confirm('Zapomniec wzorzec startu wezla i uczyc sie od nowa (3 dobre starty)?')) return;
+  const r=await F('/wzorzec_od_nowa',{method:'POST'}); if(r.status==401){ pokazLogin(); return; } alert(await r.text()); }
+let pklT=0;
+async function pkl(sw){ if(flTrwa) return; pklT=Date.now(); try{ const r=await F('/pakiety'+(sw?'?swiezy=1':'')); if(r.status!=200) return; const t=(await r.text()).trim(), d=document.getElementById('pkl');
+  if(t==='#'){ d.innerHTML='<b onclick="pkl(1)" style="cursor:pointer" title="odswiez">Pakiety na Pico:</b> lista po zakonczeniu wgrywania'; return; }
+  if(!t){ d.innerHTML='<b onclick="pkl(1)" style="cursor:pointer" title="odswiez">Pakiety na Pico:</b> brak'; return; }
+  const b=(n,co,txt,k)=>'<button onclick="pa('+n+',\''+co+'\')" style="padding:3px 9px;background:'+k+'">'+txt+'</button> ';
+  let h='<b onclick="pkl(1)" style="cursor:pointer" title="odswiez">Pakiety na Pico (odswiez):</b>';
+  for(const l of t.split('\n')){ const c=l.split('|'); if(c.length<5) continue; const n=c[0], f=c[3]; pkF[n]=f;
+    const A=f.indexOf('A')>=0&&f.indexOf('P')<0, AC=A&&f.indexOf('C')>=0, wg=f.indexOf('P')>=0?'Pelna instalacja':A?(AC?'Aktualizuj + konfiguracja':'Aktualizuj program'):f.indexOf('T')>=0?'Wgraj OTA':f.indexOf('C')>=0&&f.length==1?'':'Wgraj pakiet';
+    h+='<div style="padding:5px 0;'+(n>1?'border-top:1px solid #555;':'')+'"><div style="font-size:13px;margin-bottom:4px">'+n+'. '+c[4].replace(/</g,'&lt;')+'</div>'+(AC?b(n,'prog','Aktualizuj program','#f80'):'')+(wg?b(n,'wgraj',wg,AC?'#e96':'#f80'):'')+(f.indexOf('U')>=0?b(n,'update','Update (sam program)','#fa4'):'')+(f.indexOf('P')>=0&&f.indexOf('O')>=0?b(n,'ota','Tylko OTA','#fc6'):'')+
+       (f.indexOf('C')>=0?b(n,'cfg','Wgraj konfiguracje','#c8f'):'')+
+       (c[1]=='1'?b(n,'odznacz','Zdejmij pewny','#9c9'):f.indexOf('P')>=0&&c[4].indexOf('flash wewnetrzny')<0?b(n,'pewny','Oznacz jako pewny','#6c6'):'')+b(n,'usun','Usun','#c99')+'</div>'; }   // opis maly jak wiersz stanu, przyciski pod nim, linia miedzy pakietami
+  d.innerHTML=h; }catch(e){} }
+let pkF={};
+async function pa(n,co){
+  const f=pkF[n]||'';
+  const op={update:'Aktualizacja z pakietu '+n+' - sam program, bez kasowania?\nUstawienia, klucze i numer wezla zostaja. Trwa ok. 1 minuty.',wgraj:f.indexOf('P')>=0?'PELNA INSTALACJA z pakietu '+n+'?\nCaly flash wezla zostanie SKASOWANY, potem firmware i konfiguracja z pakietu. Trwa 3-5 minut.'
+      :f.indexOf('A')>=0?(f.indexOf('C')>=0?'Wgrac aktualizacje firmware z pakietu '+n+' RAZEM Z KONFIGURACJA z pakietu?\nUstawienia wezla zostana zastapione tymi z pakietu. Trwa ok. 2 minut.':'Wgrac aktualizacje firmware (sam program) z pakietu '+n+'?\nUstawienia, klucze i numer wezla zostaja. Trwa ok. 1 minuty.'):'Wgrac pakiet '+n+' do wezla?',
+    prog:'Wgrac aktualizacje firmware (sam program) z pakietu '+n+'?\nKonfiguracja z pakietu NIE bedzie wgrana - ustawienia, klucze i numer wezla zostaja. Trwa ok. 1 minuty.',ota:'Wgrac do wezla samo OTA z pakietu '+n+'?',cfg:'Wyslac do wezla ustawienia z pakietu '+n+'? Wezel sie zrestartuje.',
+    pewny:'Oznaczyc pakiet '+n+' jako pewny? Zostanie przy nowych pakietach.',odznacz:'Zdjac oznaczenie pewny z pakietu '+n+'?',
+    usun:'Usunac pakiet '+n+' z Pico?'+(f.indexOf('P')>=0?' Nie bedzie go do awaryjnego wgrania bez ponownego wysylania.':'')};
+  if(!confirm(op[co])) return;
+  const wg=['wgraj','update','ota','cfg','prog'].indexOf(co)>=0;
+  if(wg) flBlok(true);                                  // najpierw blokada strony, potem zlecenie wgrywania
+  const u='/pakiet_akcja?kt='+n+'&co='+co;
+  let r=await F(u,{method:'POST',headers:{'X-Time':czas()}}); if(r.status==401){ if(wg) flBlok(false); pokazLogin(); return; }
+  let t=await r.text();
+  if(wg && r.status!=200) flBlok(false);
+  if(r.status==428 && confirm(t+'\n\nOznaczyc mimo to? Pico sprawdzi, czy wersja i plytka na wezle zgadzaja sie z pakietem.')){
+    r=await F(u+'&wymus=1',{method:'POST',headers:{'X-Time':czas()}}); t=await r.text(); }
+  alert(t); progHidden=false; if(!flTrwa) pkl(1);
+}
+let flTrwa=0;                                           // od 0.75: w trakcie wgrywania lista pakietow nie jest odswiezana, przyciski wstrzymane
+function flBlok(on){ flTrwa=on?Date.now()+8000:0; const d=document.getElementById('pkl'); d.style.pointerEvents=on?'none':''; d.style.opacity=on?'0.5':'';
+  document.getElementById('flb').style.display=on?'block':'none'; }
+let fwZaj=false;                                       // od 0.97.q: w trakcie operacji na firmware przyciski akcji wyszarzone i nieczynne
+function fwZajete(on){ if(on==fwZaj) return; fwZaj=on; document.querySelectorAll('button[onclick^="act("]').forEach(b=>{ b.style.opacity=on?'0.4':''; b.style.cursor=on?'not-allowed':''; }); }
+async function act(pytanie, url){
+  if(fwZaj){ alert('Trwa operacja na firmware (odbior pakietu, wgrywanie, pobieranie albo aktualizacja Pico) - przyciski sa zablokowane do jej konca.'); return; }
+  if(!confirm(pytanie)) return;
+  try{
+    const r=await F(url,{method:'POST',headers:{'X-Time':czas()}});
+    if(r.status==401){ pokazLogin(); return; }
+    alert(await r.text()); progHidden=false;
+    if(r.status==200 && url=='/pico_reboot'){ document.body.style.opacity='0.5'; setTimeout(()=>location.reload(),15000); }
+  }catch(e){ alert('Brak odpowiedzi Pico'); }
+}
+async function togLog(){
+  const on = document.getElementById('logBtn').textContent.indexOf('WYL')>=0 ? '1' : '0';
+  const r = await F('/logcollect?on='+on,{method:'POST'}); alert(await r.text());
+}
+let setOn=false, rstFiz='GP22 (pin 29)', rstSek=5;
+async function rstLabel(){ try{
+  const t=await (await F('/settings')).text(), v={};
+  t.split('\n').forEach(l=>{const i=l.indexOf('='); if(i>0) v[l.substring(0,i)]=l.substring(i+1);});
+  const gp=parseInt(v.rst_pin||'-1'), P=[1,2,4,5,6,7,9,10,11,12,14,15,16,17,19,20,21,22,24,25,26,27,29];
+  rstFiz = 'GP'+gp+' (pin '+(gp>=0&&gp<=22 ? P[gp] : ({26:31,27:32,28:34})[gp]||'?')+')'; rstSek=v.rst_sek||'5';
+  const b=document.getElementById('bRst'); b.textContent='Reset wezla '+rstFiz; b.style.display=gp<0?'none':'';
+}catch(e){} }
+async function togSet(){
+  setOn=!setOn; document.getElementById('setp').style.display=setOn?'block':'none';
+  document.getElementById('setBtn').textContent='Ustawienia: '+(setOn?'UKRYJ':'POKAZ');
+  if(!setOn) return;
+  const t=await (await F('/settings')).text(), v={};
+  t.split('\n').forEach(l=>{const i=l.indexOf('='); if(i>0) v[l.substring(0,i)]=l.substring(i+1);});
+  document.getElementById('sApS').value=v.ap_ssid||''; document.getElementById('sStS').value=v.sta_ssid||'';
+  document.getElementById(v.sta=='1'?'mSTA':'mAP').checked=true;
+  document.getElementById('sCh').value=v.ch||'1'; document.getElementById('sSnd').value=v.senders||''; document.getElementById('sUrl').value=v.url||'';
+  document.getElementById('sOdp').value=v.brak_odp||'0'; document.getElementById('sOch').value=v.ochrona||'1'; document.getElementById('sAl').value=v.auto_lim||'0'; document.getElementById('sHop').value=v.hop||'3'; document.getElementById('sStr').value=v.strona||'1'; 
+  document.getElementById('sRs').value=v.rst_sek||'5'; document.getElementById('sRh').value=v.rst_hi||'0';
+  document.getElementById('sPmT').value=v.pm_time||'0'; document.getElementById('sPmC').value=v.pm_czuw||'30';
+  document.getElementById('sIpA').value=v.ip_allow||''; document.getElementById('sNt').value=v.net_test===undefined?'google.com':v.net_test; document.getElementById('sSl').value=v.syslog||''; document.getElementById('sSls').value=v.syslog_start||'1'; document.getElementById('sPrv').value=v.prywatnosc===undefined?'1':v.prywatnosc;
+  document.getElementById('sNaz').value=v.nazwa||'pico-flasher';
+  document.getElementById('sMq').value=v.mqtt_proxy||'0'; document.getElementById('sLm').value=v.log_mqtt_pomin||'1'; document.getElementById('sLn').value=v.log_noch_pomin||'0'; document.getElementById('sKu').value=v.kopia_ust||'1'; { const fn=v.funkcje!==undefined?v.funkcje:'PMT'; document.querySelectorAll('details.sek>summary').forEach(m=>{ const t=m.textContent; const k=t.indexOf('POWMAN')==0?'P':t.indexOf('Modbus')==0?'M':t.indexOf('Termostat')==0?'T':''; if(k) m.parentNode.style.display=fn.indexOf(k)>=0?'':'none'; }); } document.getElementById('sSw').value=v.straz_wer||'1'; document.getElementById('sMqd').value=v.mqtt_down||'0';
+  document.getElementById('sRm').value=v.ruch_mqtt||'0'; document.getElementById('sRb').value=v.ruch_broker||''; document.getElementById('sRf').value=v.ruch_filtr||''; document.getElementById('sRu').value=v.ruch_user||''; document.getElementById('sRk').value=v.ruch_korzen||'meshlog'; document.getElementById('sRhs').value=''; document.getElementById('sRhs').placeholder=v.ruch_haslo?'ustawione - puste = bez zmian':'puste = bez hasla'; document.getElementById('sAm').value=v.ap_mqtt||'0'; document.getElementById('sAb').value=v.ap_broker||'loranet.pl:1883';
+  document.getElementById('sAt').value=v.ap_tls||'0'; document.getElementById('sAn').value=v.ap_ntp||'0'; document.getElementById('sAc').value=v.ap_mcast||'0';
+  document.getElementById('sNet').value=v.net_mode||'wifi'; document.getElementById('sEm').value=v.eth_mod||'0'; document.getElementById('sEs').value=v.eth_spi||'10';  document.getElementById('sEp').value=v.eth_pred||'0'; document.getElementById('sEmt').value=v.eth_mac_tryb||'0'; document.getElementById('sEmc').value=v.eth_mac||''; document.getElementById('sEmc').disabled=(v.eth_mac_tryb||'0')!='2'; document.getElementById('sEma').textContent=v.eth_mac_akt||'-'; document.getElementById('sLa').value=v.log_api_auto||'1'; document.getElementById('sZf').value=v.zew_flash||'1'; document.getElementById('sXs').value=v.xf_spi||'20'; document.getElementById('xfSt').textContent=v.xf_txt||''; document.getElementById('sZl').value=v.zas_lora||'1'; document.getElementById('sLf').value=v.log_flash||'1'; document.getElementById('sLfl').value=v.log_filtr||''; document.getElementById('sPl').value=v.plytka||'1'; document.getElementById('sMs').value=v.mail_serwer||''; document.getElementById('sMo').value=v.mail_okres||'7'; document.getElementById('sMa').value=v.mail_alarm||'1';
+  document.getElementById('sTz').value=v.term_zr||'0'; document.getElementById('sTa').value=v.term_zal||'2.0'; document.getElementById('sTw').value=v.term_wyl||'5.0';
+  document.getElementById('sTb').value=v.term_brak_min||'30'; document.getElementById('sTbz').value=v.term_brak||'0'; document.getElementById('sTn').value=v.term_nisko||'0'; document.getElementById('sTp').value=v.term_pop||'0.0';
+  mbRows(); document.getElementById('sMbo').value=v.mb_on||'0'; document.getElementById('sMbb').value=v.mb_baud||'9600'; document.getElementById('sMbt').value=v.mb_odpyt||'30';
+  document.getElementById('sMbw').value=v.mb_wysyl||'15'; document.getElementById('sTm').value=v.term_mb||'1'; setTimeout(()=>{ mbWidok(); ustWidok(); },0);
+  for(let i=1;i<=8;i++){ const f=(v['mb'+i]||''); mbWiersz(i,f?f.split(';'):[]); } document.getElementById('sMon').value=v.mail_on||'0'; document.getElementById('sMl').value=v.mail_login||''; document.getElementById('sMd').value=v.mail_do||''; document.getElementById('sMh').value=''; document.getElementById('sMh').placeholder=v.mail_haslo?'(ustawione - puste = bez zmian)':'haslo aplikacji skrzynki';
+  document.getElementById('sEip').value=v.eth_ip||''; document.getElementById('sEmk').value=v.eth_mask||''; document.getElementById('sEgw').value=v.eth_gw||''; document.getElementById('sEdn').value=v.eth_dns||'';
+  document.getElementById('sSip').value=v.sta_ip||''; document.getElementById('sSmk').value=v.sta_mask||'';
+  document.getElementById('sSgw').value=v.sta_gw||''; document.getElementById('sSdn').value=v.sta_dns||'';
+  document.getElementById('sVk').value=v.v_kor||'0.00'; document.getElementById('sVp').value=v.v_prog||'0.00';
+  document.getElementById('pmSt').textContent=v.pm_on=='1'?'tryb POWMAN: WLACZONY':'tryb POWMAN: wylaczony';
+  rstLabel();
+  ['cmd_on','cmd_sleep','cmd_ap_on','cmd_ap_off','cmd_temp'].forEach((k,i)=>document.getElementById('c'+i).value=v[k]||'');
+  document.getElementById('krtT').innerHTML=KRT.map((d,i)=>'<tr><td>'+d+'</td><td><input id="k'+i+'" maxlength="20" placeholder="'+d+'"></td></tr>').join('');
+  KRT.forEach((d,i)=>document.getElementById('k'+i).value=v['krt'+i]||'');
+  document.getElementById('sAdr').value=v.lora_adr||''; document.getElementById('sAdrAkt').textContent=v.lora_adr_akt||'?'; document.getElementById('sAdw').value=v.adr_wymag||'0';
+  ['sApP','sApP2','sStP','sTok','sTok2'].forEach(id=>document.getElementById(id).value='');
+}
+const KRT=['AKTUALIZUJ_INTERNET','POBIERZ_INTERNET','DOWNGRADE','WGRAJ_PEWNY','USUN_PAKIET','INNA_PLYTKA','PORT_WEZLA','RESTART_PICO'];
+async function zapiszUst(){
+  const g=id=>document.getElementById(id).value;
+  const sta=document.getElementById('mSTA').checked?'1':'0';
+  if(g('sNet')=='eth' && !confirm('Tryb sieci "eth" wylaczy Wi-Fi - strona bedzie dostepna tylko przez Ethernet (bez modulu Ethernet Pico wlaczy Wi-Fi awaryjnie). Kontynuowac?')) return;
+  if(g('sNet')=='brak' && !confirm('Tryb sieci "brak" wylaczy Wi-Fi - strona przestanie dzialac. Powrot: komenda LoRa WLACZ_PICO (do restartu) i zmiana trybu. Kontynuowac?')) return;
+  if(g('sTok')!=g('sTok2')){ alert('Haslo strony (token): oba pola musza byc takie same'); return; }
+  if(g('sApP')!=g('sApP2')){ alert('Haslo AP: oba pola musza byc takie same'); return; }
+  if(!confirm('Zapisac ustawienia i zrestartowac Pico?'+(sta=='1'?'\nPico przejdzie w tryb STA - strona bedzie pod innym adresem.':''))) return;
+  const b=new URLSearchParams({ap_ssid:g('sApS'),ap_pass:g('sApP'),sta:sta,sta_ssid:g('sStS'),sta_pass:g('sStP'),ch:g('sCh'),senders:g('sSnd'),url:g('sUrl'),brak_odp:g('sOdp'),ochrona:g('sOch'),syslog:g('sSl'),syslog_start:g('sSls'),prywatnosc:g('sPrv'),auto_lim:g('sAl'),rst_pin:g('sRp'),rst_sek:g('sRs'),rst_hi:g('sRh'),pm_time:g('sPmT'),pm_czuw:g('sPmC'),v_kor:g('sVk'),v_prog:g('sVp'),ip_allow:g('sIpA'),net_test:g('sNt'),nazwa:g('sNaz'),mqtt_proxy:g('sMq'),log_mqtt_pomin:g('sLm'),log_noch_pomin:g('sLn'),kopia_ust:g('sKu'),straz_wer:g('sSw'),mqtt_down:g('sMqd'),ap_mqtt:g('sAm'),ap_broker:g('sAb'),ruch_mqtt:g('sRm'),ruch_broker:g('sRb'),ruch_filtr:g('sRf'),ruch_korzen:g('sRk'),ruch_user:g('sRu'),ruch_haslo:g('sRhs'),ap_tls:g('sAt'),ap_ntp:g('sAn'),ap_mcast:g('sAc'),net_mode:g('sNet'),eth_mod:g('sEm'),eth_spi:g('sEs'),eth_int:'1',eth_pred:g('sEp'),eth_mac_tryb:g('sEmt'),eth_mac:g('sEmc'),log_api_auto:g('sLa'),zew_flash:g('sZf'),xf_spi:g('sXs'),zas_lora:g('sZl'),log_flash:g('sLf'),log_filtr:g('sLfl'),plytka:g('sPl'),mail_serwer:g('sMs'),mail_okres:g('sMo'),mail_alarm:g('sMa'),term_zr:g('sTz'),term_zal:g('sTa'),term_wyl:g('sTw'),term_brak_min:g('sTb'),term_brak:g('sTbz'),term_nisko:g('sTn'),term_pop:g('sTp'),mb_on:g('sMbo'),mb_baud:g('sMbb'),mb_odpyt:g('sMbt'),mb_wysyl:g('sMbw'),term_mb:g('sTm'),...mbZbierz(),mail_on:g('sMon'),mail_login:g('sMl'),mail_haslo:g('sMh'),mail_do:g('sMd'),hop:g('sHop'),strona:g('sStr'),sta_ip:g('sSip'),sta_mask:g('sSmk'),sta_gw:g('sSgw'),sta_dns:g('sSdn'),eth_ip:g('sEip'),eth_mask:g('sEmk'),eth_gw:g('sEgw'),eth_dns:g('sEdn'),
+    cmd_on:g('c0'),cmd_sleep:g('c1'),cmd_ap_on:g('c2'),cmd_ap_off:g('c3'),cmd_temp:g('c4'),lora_adr:g('sAdr'),adr_wymag:g('sAdw')});
+  if(document.getElementById('k0')) KRT.forEach((d,i)=>b.set('krt'+i,g('k'+i)));
+  if(g('sTok')){ if(g('sTok').length<12){ alert('Haslo strony: min. 12 znakow'); return; }
+    try{ const nt=nowyTok(g('sTok')); for(const k in nt) b.set(k,nt[k]); }catch(x){ alert(x.message); return; } }
+  const r=await F('/settings',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b});
+  const txt=await r.text(); alert(txt);
+  if(r.status==200 && txt.indexOf('uruchomi sie ponownie')>=0){ document.body.style.opacity='0.5'; setTimeout(()=>location.reload(),20000); return; }   // restart Pico - strona od nowa po 20 s
+  if(r.status==200 && g('sTok')) location.reload();
+  if(r.status==200){ setOn=false; togSet(); }          // odswiez widok ustawien (np. predkosc SPI zmieniona przez Pico)     // nowe haslo - sesje skasowane, logowanie od nowa
+}
+// Zapis podgladu w przegladarce: wszystko, co przyszlo od START, w pamieci karty i w IndexedDB (przetrwa odswiezenie
+// strony i zawieszenie/restart Pico). Do 3 MB na kazdy log (najstarsze odpadaja).
+const ZAP_MAX=3*1024*1024; let zap={p:'',l:''}, zapPop='', zapZm=false;
+function zapDb(){ return new Promise((ok,zle)=>{ try{ const q=indexedDB.open('podglad',1);
+  q.onupgradeneeded=()=>q.result.createObjectStore('z'); q.onsuccess=()=>ok(q.result); q.onerror=()=>zle(q.error); }catch(e){ zle(e); } }); }
+async function zapZapiszDb(){ if(!zapZm) return; zapZm=false;
+  try{ const db=await zapDb(); db.transaction('z','readwrite').objectStore('z').put({p:zap.p,l:zap.l},'k'); }catch(e){} }
+async function zapWczytaj(){ try{ const db=await zapDb(); const q=db.transaction('z').objectStore('z').get('k');
+  q.onsuccess=()=>{ if(q.result){ zap.p=q.result.p||''; zap.l=q.result.l||''; zapPokaz(); } }; }catch(e){} }
+function zapDodaj(k,t){ if(!t) return; zap[k]+=t; if(zap[k].length>ZAP_MAX) zap[k]=zap[k].slice(-ZAP_MAX*0.9); zapZm=true; zapPokaz(); }
+function zapPokaz(){ const kb=Math.round((zap.p.length+zap.l.length)/1024); document.getElementById('zapInfo').textContent=kb?'(zapisane w przegladarce: '+kb+' KB)':''; }
+function zapZapisz(){ if(!zap.p && !zap.l){ alert('Brak zapisu - wlacz podglad (START), potem zapisz'); return; }
+  const b=new Blob(['===== ZDARZENIA PICO (podglad w przegladarce) =====\n'+zap.p+'\n\n===== LOG ESP32-S3 + PICO (podglad w przegladarce) =====\n'+zap.l],{type:'text/plain'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=zCzasem('pico_podglad.txt'); document.body.appendChild(a); a.click();
+  setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },60000); }
+function zapCzysc(){ if(!confirm('Usunac zapis podgladu z przegladarki?')) return; zap={p:'',l:''}; zapPop=''; zapZm=true; zapZapiszDb(); zapPokaz(); }
+zapWczytaj(); setInterval(zapZapiszDb, 5000);
+async function upd(id, url){
+  const e = document.getElementById(id);
+  const atBottom = e.scrollTop + e.clientHeight >= e.scrollHeight - 20;
+  const rr = await F(url); if (rr.status != 200) return;   // od 0.95: "zajete" (503) to nie zdarzenia - nie dopisywac do podgladu (dublowalo)
+  const txt = await rr.text();
+  if (id=='plog') {                                  // zdarzenia przychodza w calosci - do zapisu tylko nowe linie
+    const i = zapPop ? txt.lastIndexOf(zapPop) : -1;
+    zapDodaj('p', i>=0 ? txt.slice(i+zapPop.length) : (zapPop ? '\n--- (nieciaglosc podgladu) ---\n' : '') + txt);
+    const k = txt.lastIndexOf('\n', txt.length-2); zapPop = k>=0 ? txt.slice(k+1) : txt;
+  }
+  e.textContent = txt;
+  if (atBottom) e.scrollTop = e.scrollHeight;
+}
+let logPos = -1;
+async function updLog(){                              // tylko nowe linie (przyrostowo) - szybciej i mniej obciaza Pico
+  const e = document.getElementById('log');
+  const atBottom = e.scrollTop + e.clientHeight >= e.scrollHeight - 20;
+  const rl = await F('/log' + (logPos >= 0 ? '?since=' + logPos : '')); if (rl.status != 200) return;   // od 0.95: odpowiedz "zajete" pomijana
+  const t = await rl.text();
+  const nl = t.indexOf('\n'); if (nl < 1) return;
+  const head = t.substring(0, nl), body = t.substring(nl + 1);
+  logPos = parseInt(head.substring(1));
+  if (head[0] == 'F' && zap.l) {                     // pelny odczyt (np. po odswiezeniu strony): dopisz tylko to, czego jeszcze nie ma
+    const ogon = zap.l.slice(-300), i = ogon.length > 50 ? body.lastIndexOf(ogon) : -1;
+    zapDodaj('l', i >= 0 ? body.slice(i + ogon.length) : '\n--- (podglad od nowa - nieciaglosc) ---\n' + body);
+  } else zapDodaj('l', body);
+  if (head[0] == 'F' || e.textContent.startsWith('(podglad')) e.textContent = body;
+  else if (body.length) { e.textContent += body; if (e.textContent.length > 65536) e.textContent = e.textContent.slice(-49152); }
+  if (atBottom) e.scrollTop = e.scrollHeight;
+}
+// od 0.95: odliczanie do kolejnego sprawdzenia liczy przegladarka (co 1 s), Pico nie jest pytane
+let cdT = 0;
+function odlicz(ms, pre){ clearInterval(cdT); const el = document.getElementById('eta'), koniec = Date.now() + ms;
+  const f = () => { const s = Math.max(0, Math.round((koniec - Date.now()) / 1000)); el.textContent = pre + s + ' s'; if (!s) clearInterval(cdT); };
+  f(); cdT = setInterval(f, 1000); }
+let tickT = 0, tickW = false;                        // jedna petla odswiezania: wywolanie tick() z przycisku nie tworzy drugiej (dublowalo log)
+let tickOd = 0, pkStan = '';
+async function tick(){ if (tickW && Date.now() - tickOd < 25000) return; tickW = true; tickOd = Date.now(); clearTimeout(tickT); try { await tick0(); } finally { tickW = false; } }
+async function tick0(){
+  try{
+    const ac = new AbortController(), at = setTimeout(() => ac.abort(), 15000);   // zerwane polaczenie (np. po odbiorze pakietu) nie blokuje odswiezania
+    let rs; try { rs = await F('/status', { signal: ac.signal }); } finally { clearTimeout(at); }
+    if (rs.status == 401) { pokazLogin(); return; }
+    if (rs.status == 503) {                             // Pico odbiera plik albo wysyla maila - nie przeszkadzamy
+      const tx = await rs.text(), mail = tx.indexOf('Pico zajete') == 0;
+      fwZajete(!mail || tx.indexOf('pobieranie') >= 0);   // odbior pakietu albo pobieranie z internetu - przyciski wstrzymane
+      const m = tx.match(/odbior (\d+)\/(\d+)/);
+      const left = m ? (parseInt(m[2]) - parseInt(m[1])) : 1000000;
+      const ra = parseInt(rs.headers.get('Retry-After') || '0');
+      const next = mail && ra > 0 ? Math.min(Math.max(ra, 5), 60) * 1000            // od 0.95: mail - czas podany przez Pico
+                 : Math.min(Math.max(left / 15000 * 1000 + 10000, 15000), 300000);   // ok. 15 KB/s + zapas
+      document.getElementById('busy').style.display='block';
+      document.getElementById('busyT').textContent = mail ? 'PICO WYSYLA LOGI MAILEM - strona czeka, zeby nie przeszkadzac (zwykle do 1 min).'
+        : 'TRWA ODBIOR PAKIETU FIRMWARE - strona nie odpytuje Pico, zeby nie przeszkadzac. Sprawdzi stan sama po szacowanym czasie odbioru:';
+      odlicz(next, 'kolejne sprawdzenie za ');
+      tickT = setTimeout(tick, next); return;
+    }
+    const all = (await rs.text()).split('\n'), st = all.filter(l=>l[0]!='@').join('\n');   // od 1.01: wiersze "@" = tablica stanu
+    const v = st.match(/wersja Pico ([^ |]+)(?: popr\. (\w+))?/), kb = st.match(/kompilacja ([^|\n]+)/);
+    if (v) document.getElementById('ver').textContent = 'v' + v[1] + (v[2] ? '.' + v[2] : '') + (kb ? '  (kompilacja ' + kb[1].trim() + ')' : '');   // od razu, przed logami i opisem
+    const tab = stanRys(all); btnZgody(st);
+    fwZajete(/FLASH: TRWA/.test(st) || st.indexOf('odbior pakietu') >= 0);   // od 0.97.q: przyciski akcji wstrzymane
+    if (/FLASH: TRWA/.test(st)) flBlok(true); else if (flTrwa && Date.now() > flTrwa) { flBlok(false); pkStan = ''; pkl(1); }   // koniec wgrywania - lista od nowa
+    const pkS = (st.match(/pakiet: [^|]*/) || [''])[0] + (st.split('FLASH: ')[1] || '').split('|')[0];
+    if (pkS != pkStan && Date.now() - pklT > 3000) pkl(pkStan !== '');   // na starcie lista juz pobierana rownolegle; po zmianie - swieza z ukladu                           // nowy / usuniety / wgrany pakiet - lista od razu aktualna (z zew. flashem i bez)
+    pkStan = pkS;
+    const ip = st.match(/\| IP ([0-9.]+)/), tp = st.match(/temp Pico ([0-9.-]+)/);
+    const pw = st.match(/port wezla 4403: wlaczony, zostalo ([^|]*)/), bp = document.getElementById('bPort');
+    if (bp) { bp.dataset.on = pw ? '1' : ''; bp.textContent = pw ? 'Dezaktywuj port 4403' + (/POLACZONY/.test(pw[1]) ? ' (polaczony)' : '') : 'Port wezla 4403';
+      bp.style.background = pw ? '#a52' : '#456'; bp.title = pw ? 'Port 4403 aktywny, zostalo ' + pw[1].trim() : ''; }
+    const nz = st.match(/Pico: ([a-z0-9-]+)/);
+    if (nz) picoNazwa = nz[1];
+    if (ip) document.title = (nz && nz[1] != 'pico-flasher' ? nz[1] : 'Pico2W flasher') + ', IP ' + ip[1] + (tp ? ', ' + tp[1] + '\u00B0C' : '');
+    document.getElementById('logBtn').textContent = 'Zbieranie logow: ' + (st.indexOf('logi: zbierane')>=0 ? 'WL (kliknij by wylaczyc)' : 'WYL (kliknij by wlaczyc)');
+    document.getElementById('st').textContent = (tab ? [st.split('\n').join(' | ').split(' | ').filter(x=>x&&!STDUB.some(d=>x.indexOf(d)==0)).map(x=>x.replace(/^plytka: [^,]*, /,'').replace(/ /g,'\u00a0')).join(' | ')] : st.split('\n').map(w=>w.split(' | ').filter(x=>x.indexOf('pakiet: ')!=0).map(x=>x.replace(/ /g,'\u00a0')).join(' | '))).join('\n');   // od 1.04.b: z tablica tylko pola, ktorych nie ma w wierszach   // 3 wiersze, bez lamania wewnatrz pola
+    if (!tab) { document.getElementById('rows').textContent = ''; if (!stOn) togSt(); }   // starsze Pico bez tablicy: od razu pelny stan
+    document.getElementById('apOff').style.display = st.indexOf('TRYB AP DLA WEZLOW') >= 0 ? '' : 'none';
+    const up = st.match(/uptime: (\d+) s/);
+    const start = up && parseInt(up[1]) < 20;     // pierwsze 20 s po starcie Pico: tylko status co 10 s
+    const busy = st.indexOf('odbior pakietu') >= 0 || start;     // w trakcie odbioru pakietu nie obciazaj Pico
+    document.getElementById('busy').style.display = busy && !start ? 'block' : 'none';
+    if (!busy) clearInterval(cdT);
+    if (on.p && !busy) await upd('plog','/picolog');
+    if (on.l && !busy) await updLog();
+    // opis pakietu / historia wgran: po zmianie stanu FLASH i co ok. 30 s
+    const fl = (st.split('FLASH: ')[1]||'').split(' ')[0] + (st.indexOf('KOMPLETNY')>=0);
+    if (!busy) await prog();
+    if (!busy && infoOn && (fl !== lastFl || ++infoN >= 15)) { lastFl = fl; infoN = 0; await loadInfo(); }
+    let next = start ? 10000 : 2000;
+    if (busy && !start) {                                         // odbior: jedno zapytanie po szacowanym czasie do konca
+      const m = st.match(/odbior (\d+)\/(\d+)/);
+      const left = m ? (parseInt(m[2]) - parseInt(m[1])) : 2000000;
+      next = Math.min(Math.max(left / 15000 * 1000 + 10000, 15000), 180000);   // ok. 15 KB/s + zapas
+      document.getElementById('busyT').textContent = 'TRWA ODBIOR PAKIETU FIRMWARE - strona nie odpytuje Pico, zeby nie przeszkadzac. Sprawdzi stan sama po szacowanym czasie odbioru:';
+      odlicz(next, 'za ');
+    }
+    tickT = setTimeout(tick, next);
+    return;
+  }catch(e){}
+  tickT = setTimeout(tick, 5000);
+}
+if(sessionStorage.getItem('zmien')){ sessionStorage.removeItem('zmien'); document.getElementById('zmien').style.display='block'; }
+setTimeout(apWezly,3000); setInterval(apWezly,30000);
+linki(); tick(); pkl();                                  // bez sesji /status zwroci 401 -> strona logowania; lista pakietow od razu, rownolegle ze stanem
+</script></body></html>

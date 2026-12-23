@@ -1,13 +1,14 @@
 # pulapka.gdb - Pico2W flasher od 1.00.a (kontener pico-debugger na NAS)
-# Zatrzymanie, gdy rdzen 0 utknie 1 s w przerwaniu pinow (IRQ 21, W5100S) albo przy HardFault.
-# Wersja 4 (14.12): + priorytety NVIC i stan puli alarmow (hipoteza: pula pelna -> alarm_id -1 -> petla).
-# W folderze musi lezec .elf TEJ SAMEJ kompilacji, ktora pracuje w Pico (1.00.a).
+# Zatrzymanie przy HardFault
+# albo (od 1.02.h) gdy rdzen 1 (host USB) stoi 3 s - pulapkaC1, przed resetem kontrolera USB.
+# Wersja 5 (22.12, Pico 1.05.b): bez pulapkaIrq21 (pulapka IRQ 21 usunieta z programu). Wersja 4: priorytety NVIC, pula alarmow.
+# W folderze musi lezec .elf TEJ SAMEJ kompilacji, ktora pracuje w Pico (od 1.02.h - pulapkaC1 nie ma w starszych).
 # Kontener dopisuje na poczatku: pagination off, logging do raportu, target extended-remote localhost:3333.
 # Znacznik ZLAPANO AWARIE zaraz po zatrzymaniu - raport zostaje, nawet gdy pozniejsze polecenie sie nie uda
 # (blad konczy skrypt GDB); dlatego polecenia niepewne sa na koncu.
 set print pretty on
-hb pulapkaIrq21
 hb hfZapis
+hb pulapkaC1
 continue
 echo \n================ ZLAPANO AWARIE - zatrzymanie w pulapce ================\n
 info threads
@@ -17,6 +18,11 @@ x/2wx 0xE000EDE4
 thread apply all bt
 info registers
 x/24wx $sp
+echo \n--- rdzen 1: ostatni slad (crumb, watchdog scratch0), bicie, flagi USB ---\n
+x/wx 0x400d800c
+p core1Beat
+p heltecMounted
+p usbRatunek
 echo \n--- zapis pulapki i straznika (strazRam) ---\n
 p/x strazRam
 echo \n--- lwIP ---\n

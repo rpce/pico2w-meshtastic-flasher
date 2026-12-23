@@ -27,6 +27,7 @@ TRYBY (rodzaj wgrania wynika z podanego pliku):
 Przydatne opcje:
   --tylko-wyslij           tylko wyslij pakiet na Pico; wgranie pozniej przyciskiem na stronie
   --pokaz-konfiguracje     podglad komend z pliku konfiguracji (nic nie wysyla)
+  --pokaz-pin              PIN awaryjny Bluetooth wezla (tryb awaryjny Pico) z hasla strony i soli - offline
   --ip ADRES               adres Pico (AP: 192.168.4.1, STA: adres z routera albo pico-flasher.local)
   --token HASLO            haslo/token Pico (to samo co do strony)
 
@@ -84,7 +85,8 @@ AKTUALIZACJA PRZEZ INTERNET (Pico w trybie STA pobiera pliki z Twojego serwera W
 KOMENDA LoRa WERSJE (Pico 0.24+): wersja firmware odczytana z wezla, OTA i konfiguracja ostatnio wgrane przez Pico.
 
 LOGI:
-  python3 wyslij_firmware.py --logi                    (3 logi do nowego folderu logi_pico_RRRRMMDD_GGMM)
+  python3 wyslij_firmware.py --logi                    (3 logi do nowego folderu logi_pico_RRRRMMDD_GGMM; log wezla: tylko nowe od ostatniego --logi)
+  python3 wyslij_firmware.py --full-logi               (j.w., ale caly log wezla z flasha Pico)
   python3 wyslij_firmware.py --logi moje_logi --ip pico-flasher.local --token MojeHaslo
   python3 wyslij_firmware.py -f firmware-...bin --logi  (wgranie, a po nim logi; przy bledzie logi tez sie pobiora)
 
@@ -121,11 +123,13 @@ USTAWIENIA PICO (od 0.26; wszystko oprocz tokenu - token zmieniasz tylko na stro
   python3 wyslij_firmware.py --test-zew-flash --ip 192.168.1.26   (zewnetrzny flash: test, przy bledzie formatowanie, OK = wlaczony)
   python3 wyslij_firmware.py --ustaw "ADRES_URL=https://serwer/komin/mtnod.txt" --ustaw FILTR_NODE=04a9d917,6ecc4f80
   Klucze: AP_SSID, AP_PWD, STA_SSID, STA_PWD, MODE_WIFI (AP/STA), KANAL (0-7), FILTR_NODE (min. 2 wezly albo *),
-  ADRES_URL (pusty = brak), BRAK_ODPOWIEDZI (minuty, 0 = wylaczone),
+  ADRES_URL (pusty = brak), BRAK_ODPOWIEDZI (minuty, 0 = wylaczone), OCHRONA (WYLACZ / MIN / SREDNI / MAX), AUTO_LIMIT (RAZ / DOBA),
   RESET_STAN (WYSOKI/NISKI, pin resetu staly GP22), RESET_CZAS (1-60 s), POWMAN_TIME (0 / 12 / 6,18 / 30m, min. 5m), POWMAN_CZUWANIE (1-240),
   NAPIECIE_KOREKTA (V, np. 0.25), NAPIECIE_PROG (V, 0 = wylaczony, np. 4.60),
   IP_DOZWOLONE (np. 192.168.1.98,192.168.1.*; puste = wszystkie; tylko tryb STA),
   INTERNET_TEST (np. google.com; puste = wylaczone - sprawdzanie internetu po bledzie MQTT, maila, pobierania),
+  SYSLOG (adres serwera syslog dla zdarzen Pico, np. 192.168.1.10 albo nas.lan:514; puste = wylaczony),
+  SYSLOG_STARTY (TAK / NIE - pelne starty wezla na syslog),
   TRYB_SIECI (wifi / eth / oba / brak), MODUL_ETH (W5500 / W5100S), HOP (0-7), STRONA (WL / WYL),
   DEBUG_LOG_AUTO (TAK / NIE), ZASOBY_LORA (TAK / NIE), LOGI_FLASH (TAK / NIE), ZEW_FLASH (AUTO / WYL), ZEW_FLASH_SPI (4 / 10 / 20 / 30 MHz), FILTR_LOGOW ("Packet RX:;Packet TX:", puste = pelne logi),
   MAIL_SERWER (np. smtp.gmail.com albo serwer:port, TLS; puste = bez maili), MAIL_LOGIN (adres nadawcy), MAIL_HASLO, MAIL_DO
@@ -160,6 +164,73 @@ try:
 except ImportError:
     requests = None             # zostanie doinstalowane w srodowisku venv
 
+# ---- Kolory w konsoli (od 1.01.g): Linux i Windows 10/11 (PowerShell, Windows Terminal, cmd); bez kolorow,
+# gdy wynik idzie do pliku, przy zmiennej NO_COLOR albo z opcja --bez-kolorow
+_KOLORY = False
+_KOD = {"zi": "1;32", "zo": "1;33", "cz": "1;31", "sz": "90", "fi": "1;35", "ni": "36"}
+
+
+def kolory_wlacz(wl=True):
+    global _KOLORY
+    if not wl or os.environ.get("NO_COLOR") or not sys.stdout.isatty():
+        return
+    if os.name == "nt":                                 # Windows: wlacz obsluge sekwencji ANSI w konsoli
+        try:
+            import ctypes
+            k = ctypes.windll.kernel32
+            h = k.GetStdHandle(-11)
+            m = ctypes.c_uint32()
+            if not k.GetConsoleMode(h, ctypes.byref(m)) or not k.SetConsoleMode(h, m.value | 4):
+                return
+        except Exception:
+            return
+    _KOLORY = True
+
+
+def kol(t, k):
+    return f"\033[{_KOD[k]}m{t}\033[0m" if _KOLORY else t
+
+
+def _kprint(*a, **k):
+    """print z kolorowaniem znacznikow [SUKCES]/[UWAGA]/[BLAD] (tylko gdy kolory wlaczone)."""
+    if _KOLORY and a and isinstance(a[0], str) and "\033" not in a[0] and k.get("file") in (None, sys.stdout):
+        t = a[0]
+        if "[BLAD]" in t:
+            t = kol(t, "cz")
+        else:
+            t = t.replace("[SUKCES]", kol("[SUKCES]", "zi")).replace("[UWAGA]", kol("[UWAGA]", "zo"))
+            t = re.sub(r"^(\s*)UWAGA:", lambda m: m.group(1) + kol("UWAGA:", "zo"), t)
+        a = (t,) + a[1:]
+    _print_org(*a, **k)
+
+
+import builtins as _bi
+_print_org = _bi.print
+print = _kprint
+
+
+_STAN_POKAZANY = False
+def pokaz_stan(tekst):
+    """Od 1.01.d: przy pierwszym odczycie /status - jedna linia ze stanem Pico (kafelki tablicy stanu)."""
+    global _STAN_POKAZANY
+    if _STAN_POKAZANY:
+        return
+    re_ = __import__("re")
+    kaf = [l.split("\t") for l in tekst.split("\n") if l.startswith("@T\t")]
+    if not kaf:
+        return                                          # starsze Pico bez tablicy stanu
+    _STAN_POKAZANY = True
+    nz = {"W": "Wezel", "S": "Siec", "P": "Pico", "M": "Pamiec", "O": "Ochrona", "Z": "Zasilanie"}
+    cz = []
+    for k in kaf:
+        if len(k) < 4:
+            continue
+        t = re_.sub(r"\x01[0-3][^\x03]*\x03([^\x02]*)\x02", r"\1", k[3]).replace(" | ", ", ")
+        lv = int(k[2]) if k[2].isdigit() else 0
+        cz.append(f"{nz.get(k[1], k[1])}: " + kol(t + {1: " [UWAGA]", 2: " [AWARIA]"}.get(lv, ""), ["zi", "zo", "cz", "sz"][min(lv, 3)]))
+    print("Stan Pico: " + " | ".join(cz))
+
+
 def _pico_zajete(fn, ponawiaj_brak):
     """Od 0.87: Pico w trakcie wysylki maila odpowiada 503 'Pico zajete ...' (naglowek Retry-After) - czekamy i ponawiamy,
     najwyzej ok. 2 min. GET ponawiany tez przy braku odpowiedzi (Pico moze akurat laczyc sie z serwerem poczty);
@@ -190,6 +261,11 @@ def _pico_zajete(fn, ponawiaj_brak):
                 print(f"  {r.text.strip()} - czekam {s} s")
                 time.sleep(s)
                 continue
+            try:
+                if r.status_code == 200 and str(a[0] if a else k.get("url", "")).endswith("/status"):
+                    pokaz_stan(r.text)                  # od 1.01.d: stan Pico od razu przy pierwszym kontakcie
+            except Exception:
+                pass
             return r
     return w
 
@@ -199,7 +275,7 @@ if requests is not None:
     requests.get = _pico_zajete(requests.get, True)
     requests.post = _pico_zajete(requests.post, False)
 
-WERSJA = "1.00"
+WERSJA = "1.07"
 PAKIET_MIEJSCE = ""                                 # dokad Pico zapisuje pakiet (naglowek X-Miejsce)
 DEFAULT_IP = "192.168.4.1"
 DEFAULT_TOKEN = "MojeBezpieczneHaslo123"
@@ -353,6 +429,41 @@ def skrot_hasla(haslo, sol):
 _SOL_ZMIANA = {}       # ip -> id Pico, ktorego sol zmienila sie od ostatniego razu
 
 
+def pin_bt(skrot):
+    """PIN awaryjny BT - tak samo jak Pico (awPinLicz): HMAC-SHA256(skrot hasla, "BT-PIN"), 4 bajty -> 6 cyfr, bez oczywistych."""
+    import hmac
+    h = hmac.new(skrot, b"BT-PIN", hashlib.sha256).digest()
+    for i in range(0, 32, 4):
+        d = f"{int.from_bytes(h[i:i + 4], 'big') % 1000000:06d}"
+        if len(set(d)) == 1 or all(ord(d[j]) == ord(d[j - 1]) + 1 for j in range(1, 6)) \
+                or all(ord(d[j]) == ord(d[j - 1]) - 1 for j in range(1, 6)):
+            continue
+        return d
+    return None
+
+
+def pokaz_pin(a):
+    """--pokaz-pin: sol z --sol / --pico-id / pamieci skryptu (albo z Pico, gdy podano --ip), haslo bez echa. Nic nie zapisuje."""
+    import getpass
+    if a.sol and not re.fullmatch(r"[0-9a-fA-F]{32}", a.sol):
+        blad("--sol: oczekiwane 32 znaki hex (np. z LoRa SOL albo ze strony Pico)")
+    sol = a.sol.lower() if a.sol else (sol_pico(a.pico_id.lower()) if a.pico_id else None)
+    if not sol and any(x == "--ip" or x.startswith("--ip=") for x in sys.argv):
+        sol, _ = pobierz_sol(a.ip)
+    sol = sol or sol_dla(a.ip)
+    if not sol:
+        blad("Brak soli hasla - podaj --sol XXXX albo --pico-id ID (sol: LoRa SOL albo strona Pico u gory)")
+    haslo = getpass.getpass("Haslo strony Pico (nie bedzie widoczne ani zapisane): ").strip()
+    if not haslo:
+        blad("Puste haslo")
+    if haslo == DEFAULT_TOKEN:
+        blad("Haslo domyslne - Pico z haslem domyslnym nie ustawia PIN-u (Bluetooth wezla zostaje fabryczny)")
+    pin = pin_bt(skrot_hasla(haslo, sol))
+    haslo = None
+    print(f"PIN awaryjny Bluetooth wezla: {pin}" if pin else "Nie udalo sie wyliczyc PIN-u")
+    print("(dziala tylko, gdy w czasie trybu awaryjnego Pico mialo to samo haslo strony; po zmianie hasla - stare haslo)")
+
+
 def pobierz_sol(ip):
     """Sol hasla z Pico (GET /hello); None = Pico sprzed 0.40."""
     try:
@@ -492,6 +603,9 @@ def aktualizuj_skrypt(ip, token, wersja_pico, uruchom=True, zmieniony=False, pop
     z tymi samymi parametrami. Przy bledzie nic nie zmienia i wraca."""
     import re, subprocess
     cel = f"{wersja_pico} popr. {poprawka}" if poprawka else wersja_pico
+    if os.environ.get("WF_PO_AKTUALIZACJI"):            # od 1.02.x: tuz po podmianie - druga podmiana = petla, nie robie jej
+        print("[UWAGA] Skrypt dopiero co pobrany z Pico, a dalej sie rozni - nie pobieram ponownie (zapobiega petli).")
+        return
     if zmieniony and poprawka:                          # od 1.00.i: ta sama wersja, inna litera poprawki - zwykla wymiana
         print(f"Pico {wersja_pico} popr. {poprawka} ma inny skrypt niz ten (inna poprawka tej samej wersji) - pobieram skrypt z Pico...")
         zmieniony = False
@@ -504,7 +618,7 @@ def aktualizuj_skrypt(ip, token, wersja_pico, uruchom=True, zmieniony=False, pop
         if r.status_code != 200:
             print(f"[UWAGA] Pico nie oddalo skryptu (HTTP {r.status_code})"); return
         nowy = r.content
-        mw = re.search(rb'^WERSJA = "([^"]+)"', nowy, re.M)
+        mw = re.search(rb'^WERSJA = ["\']([^"\']+)["\']', nowy, re.M)
         if not mw or mw.group(1).decode() != wersja_pico:
             print("[UWAGA] Pobrany skrypt ma inna wersje niz Pico - nie podmieniam"); return
         compile(nowy, "wyslij_firmware.py", "exec")      # czy to poprawny Python (nie urwany)
@@ -522,7 +636,18 @@ def aktualizuj_skrypt(ip, token, wersja_pico, uruchom=True, zmieniony=False, pop
         return
     print(f"Skrypt zaktualizowany {WERSJA} -> {cel} (poprzedni zapisany jako {os.path.basename(kopia)}). Uruchamiam ponownie...\n")
     sys.stdout.flush()
-    sys.exit(subprocess.call([sys.executable, sciezka] + sys.argv[1:]))
+    sys.exit(subprocess.call([sys.executable, sciezka] + sys.argv[1:], env=dict(os.environ, WF_PO_AKTUALIZACJI="1")))
+
+def _moja_suma():
+    """Poczatek SHA-256 tego skryptu do porownania z Pico. Od 1.02.v Pico oddaje skrypt bez komentarzy, z dopisana
+    suma zrodla (_ZRODLO_SHA256) - pelna wersja z narzedzia\\ i okrojona z Pico maja wtedy te sama sume."""
+    with open(os.path.abspath(__file__), "rb") as f:
+        tresc = f.read().replace(b"\r\n", b"\n")
+    m = re.search(rb'^_ZRODLO_SHA256 = ["\']([0-9a-f]{64})["\']', tresc, re.M)   # od 1.02.x: z tresci pliku (dziala niezaleznie od miejsca linii)
+    if m:
+        return m.group(1).decode()[:16]
+    return hashlib.sha256(tresc).hexdigest()[:16]
+
 
 def sprawdz_wersje_pico(ip, token, _proba=0):
     """Skrypt i program Pico musza miec ten sam numer wersji - inaczej skrypt konczy sie bledem
@@ -553,8 +678,7 @@ def sprawdz_wersje_pico(ip, token, _proba=0):
              f"        --pico-fw pico2w_flasher_meshtastic.ino.bin  (program Pico w wersji {WERSJA})")
     ms = re.search(r"\| skrypt ([0-9a-f]{16})", r.text)      # od 0.89: suma wbudowanego skryptu
     if ms:
-        with open(os.path.abspath(__file__), "rb") as f:
-            moja = hashlib.sha256(f.read().replace(b"\r\n", b"\n")).hexdigest()[:16]
+        moja = _moja_suma()
         if moja != ms.group(1):
             mp = re.search(r"wersja Pico [^\s|]+ popr\. (\w+)", r.text)   # od 1.00.i: litera poprawki Pico
             aktualizuj_skrypt(ip, token, m.group(1), zmieniony=True, poprawka=mp.group(1) if mp else "")   # wraca tylko, gdy sie nie udalo
@@ -936,7 +1060,17 @@ def wczytaj_profil(plik, pb):
             blad("Ta wersja biblioteki meshtastic nie zna formatu .cfg (DeviceProfile) - zaktualizuj ja")
         dp = pb.client.DeviceProfile()
         with open(plik, "rb") as fh:
-            dp.ParseFromString(fh.read())
+            dane = fh.read()
+        # czesty blad: w -c/--config podany plik firmware zamiast profilu ustawien
+        if plik.lower().endswith((".bin", ".uf2", ".mtpk", ".zip")) or dane[:1] == b"\xe9" or len(dane) > 256 * 1024:
+            blad("Plik ustawien (-c/--config) %s to nie profil ustawien, tylko firmware/pakiet (%d B).\n"
+                 "  -c przyjmuje profil z aplikacji (.cfg) albo .yaml z 'meshtastic --export-config'.\n"
+                 "  Samo wgranie firmware: pomin -c." % (plik, len(dane)))
+        try:
+            dp.ParseFromString(dane)
+        except Exception as e:
+            blad("Plik ustawien %s nie jest poprawnym profilem .cfg (DeviceProfile): %s\n"
+                 "  -c przyjmuje profil z aplikacji (.cfg) albo .yaml z 'meshtastic --export-config'." % (plik, e))
         has = lambda n: dp.HasField(n) if n in dp.DESCRIPTOR.fields_by_name else False
         prof.update(long=dp.long_name if has("long_name") else None,
                     short=dp.short_name if has("short_name") else None,
@@ -1348,10 +1482,42 @@ def aktualizuj_pico(a):
             a.token = zapytaj_token(a.ip, "Sesja wygasla albo haslo sie zmienilo - zaloguj sie ponownie:")
             r = requests.get(f"{baza}/status", headers={"X-Auth-Token": a.token}, timeout=10)
         st = r.text
-        m = __import__("re").search(r"wersja Pico ([^\s|]+)", st)
-        print(f"Obecna wersja Pico: {m.group(1) if m else '?'}")
+        m = __import__("re").search(r"wersja Pico ([^\s|]+)(?: popr\. (\w+))?", st)
+        globals()["_WER_PRZED"] = (m.group(1) + ("." + m.group(2) if m.group(2) else "")) if m else ""
+        print(f"Obecna wersja Pico: {_WER_PRZED or '?'}")
     except requests.exceptions.RequestException:
         pass
+    # od 1.01.g: program nie moze zachodzic na maly LittleFS (ostatnie 64 KB obszaru programu: ustawienia, zdarzenia, kopia konfiguracji)
+    lim = 974848
+    try:
+        mi = re.search(r"program \d+ KB z (\d+) KB", requests.get(f"{baza}/info", headers={"X-Auth-Token": a.token}, timeout=15).text)
+        if mi:
+            lim = int(mi.group(1)) * 1024
+    except requests.exceptions.RequestException:
+        pass
+    # od 1.07.a: 1.07.a przenosi ustawienia na partycje na koncu flasha - wersji posredniej nie wolno przeskoczyc
+    def _wt(w):
+        try:
+            return tuple(int(x) for x in re.findall(r"\d+", w)[:2])
+        except ValueError:
+            return (0, 0)
+    _nowa, _stara = _wt(mw.group(1).decode()), _wt(globals().get("_WER_PRZED", "") or "")
+    if _stara != (0, 0) and _stara < (1, 7) and _nowa > (1, 7):
+        blad(f"Pico ma wersje {_WER_PRZED}, a wgrywasz {mw.group(1).decode()}. Najpierw wgraj wersje posrednia 1.07.a "
+             "(zmienia podzial flasha i przenosi ustawienia), dopiero potem nowsza - inaczej ustawienia Pico przepadna.")
+    if lim <= 974848 and len(obraz) > 974848:
+        blad(f"Program ma {len(obraz)} B, a Pico ma jeszcze stary podzial flasha (limit 974848 B) - nadpisalby ustawienia. "
+             "Najpierw wgraj wersje 1.07.a (podzial na 3 partycje), potem ten program.")
+    if len(obraz) > lim:
+        print(kol(f"[UWAGA] Program ma {len(obraz)} B, a miejsce przed malym LittleFS to {lim} B (o {len(obraz) - lim} B za duzo).", "cz"))
+        print(kol("        Pico wylaczy maly LittleFS - ustawienia i zdarzenia przejda do duzego LittleFS (kopia ustawien jest tam), ale\n"
+                  "        program nadpisze obszar malego LittleFS. Lepiej najpierw odchudzic program.", "cz"))
+        if not sys.stdin.isatty() or input("  Na pewno wgrac? [t/N]: ").strip().lower() not in ("t", "tak", "y"):
+            blad("Przerwane - program za duzy, nic nie wyslano.")
+    elif lim - len(obraz) < 30 * 1024:
+        print(f"[UWAGA] Maly zapas miejsca na program: {(lim - len(obraz)) // 1024} KB do malego LittleFS (limit {lim} B).")
+    else:
+        print(f"Rozmiar programu: {len(obraz)} B, zapas do malego LittleFS {(lim - len(obraz)) // 1024} KB.")
     print(f"Aktualizacja Pico: {os.path.basename(a.pico_fw)} ({len(obraz)} B)")
     print("UWAGA: pakiet ESP32-S3 zapisany na Pico zostanie usuniety, LittleFS sformatowany (ustawienia zostaja).")
     crc = zlib.crc32(obraz) & 0xFFFFFFFF
@@ -1379,7 +1545,7 @@ def aktualizuj_pico(a):
             sprawdz_kompilacje(a, baza, bld, m.group(1) if m else "?", st)
             return
         except requests.exceptions.RequestException:
-            if time.time() - tPisz >= 15:
+            if time.time() - tPisz >= 15 and koniec - time.time() >= 5:   # bez "zostalo ok. 0 s" tuz przed bledem
                 tPisz = time.time()
                 print(f"  Pico ({a.ip}) jeszcze nie odpowiada - czekam (zostalo ok. {max(0, int(koniec - time.time()))} s)")
             time.sleep(3)
@@ -1388,7 +1554,7 @@ def aktualizuj_pico(a):
          "        - adres z DHCP mogl sie zmienic - sprawdz dzierzawy w routerze albo uzyj --ip <nazwa Pico>.local,\n"
          "        - Ethernet mogl nie wstac - Pico wlacza wtedy po 60 s Wi-Fi zapasowe (inny adres; odpowiedz LoRa podaje IP),\n"
          "        - Pico w trybie AP: polacz komputer z jego Wi-Fi.\n"
-         "        Wersje i kompilacje sprawdzisz potem na stronie Pico albo: wyslij_firmware.py --ip <adres>")
+         "        Wersje i kompilacje sprawdzisz potem na stronie Pico albo: wyslij_firmware.py --pokaz-ustawienia --ip <adres>")
 
 
 def sprawdz_kompilacje(a, baza, bld, wer, st=None):
@@ -1401,8 +1567,7 @@ def sprawdz_kompilacje(a, baza, bld, wer, st=None):
                 st = requests.get(f"{baza}/status", headers={"X-Auth-Token": a.token}, timeout=5).text
             ms = re.search(r"\| skrypt ([0-9a-f]{16})", st)
             if ms:
-                with open(os.path.abspath(__file__), "rb") as f:
-                    moja = hashlib.sha256(f.read().replace(b"\r\n", b"\n")).hexdigest()[:16]
+                moja = _moja_suma()
                 if moja != ms.group(1):
                     mp = re.search(r"wersja Pico [^\s|]+ popr\. (\w+)", st)
                     aktualizuj_skrypt(baza.split("://", 1)[-1], a.token, wer, uruchom=False, zmieniony=True,
@@ -1426,7 +1591,11 @@ def _sprawdz_kompilacje(a, baza, bld, wer, st=None):
                 blad(f"Pico dziala, ale to NIE jest wyslany program (Pico: kompilacja {mk.group(1).strip()}, plik: {bld}).\n"
                      "        Aktualizacja sie nie wgrala - wyslij ja jeszcze raz.")
             if mk:
-                print(f"[SUKCES] Pico dziala, wersja {wer}, kompilacja {bld} - program zostal wgrany")
+                mp = re.search(r"wersja Pico ([^\s|]+)(?: popr\. (\w+))?", st)
+                nowa = (mp.group(1) + ("." + mp.group(2) if mp.group(2) else "")) if mp else wer
+                przed = globals().get("_WER_PRZED", "")
+                zm = kol(f"{przed} -> {nowa}", "fi") if przed and przed != nowa else nowa
+                print(f"[SUKCES] Pico dziala, wersja {zm}, kompilacja {bld} - program zostal wgrany")
                 return
         except requests.exceptions.RequestException:
             pass
@@ -1674,7 +1843,9 @@ def pobierz_logi(a):
     import urllib.request
     folder = a.logi or time.strftime("logi_pico_%Y%m%d_%H%M")
     os.makedirs(folder, exist_ok=True)
-    pliki = (("/download_flash_gz", "pico_log_wezla.txt", "log wezla"),
+    pelny = getattr(a, "full_logi", None) is not None
+    pliki = (("/download_flash_gz" + ("" if pelny else "?nowe=1&kto=w"), "pico_log_wezla.txt" if pelny else "pico_log_wezla_nowe.txt",
+              "log wezla" if pelny else "log wezla (nowe)"),
              ("/download_pico", "pico_zdarzenia.txt", "zdarzenia Pico"),
              ("/download_boot", "pico_starty_wezla.txt", "starty wezla"))
     bledy = 0
@@ -1689,6 +1860,13 @@ def pobierz_logi(a):
             req = urllib.request.Request(f"http://{a.ip}{sciezka}", headers=podpisz("GET", sciezka, None, {"X-Auth-Token": a.token}))
             with urllib.request.urlopen(req, timeout=120) as r:
                 dane = r.read()
+                kod_http, luka = r.status, r.headers.get("X-Log-Luka")
+            if kod_http == 204:                           # od 1.06: nic nowego od ostatniego --logi
+                print(f"  {opis:18s} brak nowych wpisow od ostatniego pobrania (caly log: --full-logi)")
+                continue
+            if luka:
+                print(f"  {opis:18s} UWAGA: czesc logu usunieta na Pico (rotacja) przed pobraniem - dziura na poczatku")
+            sciezka = sciezka.split("?")[0]
             if sciezka.endswith("_gz") and not dane:      # zapis do flasha wylaczony - log wezla z RAM
                 sciezka = "/download"
                 req = urllib.request.Request(f"http://{a.ip}{sciezka}", headers=podpisz("GET", sciezka, None, {"X-Auth-Token": a.token}))
@@ -1730,6 +1908,8 @@ USTAWIENIA = {
     "MODE_WIFI": ("sta", "tryb Wi-Fi AP/STA"), "KANAL": ("ch", "kanal komend LoRa (tylko prywatny, klucz 256-bit)"),
     "FILTR_NODE": ("senders", "dozwoleni nadawcy"), "ADRES_URL": ("url", "adres mtnod.txt"),
     "BRAK_ODPOWIEDZI": ("brak_odp", "minuty bez odpowiedzi wezla (0 = wylaczone)"),
+    "OCHRONA": ("ochrona", "poziom ochrony: WYLACZ / MIN (tylko zapis) / SREDNI (USB, RTS, impuls, konfiguracja) / MAX (+ wgranie pakietu)"),
+    "AUTO_LIMIT": ("auto_lim", "limit wgran autonaprawy: RAZ (kolejne po potwierdzeniu) / DOBA (najwyzej raz na dobe)"),
     "RESET_STAN": ("rst_hi", "stan aktywny pinu resetu"),
     "RESET_CZAS": ("rst_sek", "czas impulsu resetu (s)"),
     "POWMAN_TIME": ("pm_time", "POWMAN pobudka: 0 / co h / godziny 6,18 / minuty 30m (min. 5m)"),
@@ -1742,6 +1922,8 @@ USTAWIENIA = {
     "PORT_WEZLA": ("port_wezla", "port TCP 4403 do wezla (aplikacja / --host / VCOM, siec lokalna): 0 = wylaczony, 30m / 2h / 1d, max 7d"),
     "IP_DOZWOLONE": ("ip_allow", "dozwolone IP w trybie STA, np. 192.168.1.98,192.168.1.* (puste = wszystkie)"),
     "INTERNET_TEST": ("net_test", "nazwa do sprawdzania internetu po bledzie uslugi, np. google.com (puste = wylaczone)"),
+    "SYSLOG": ("syslog", "serwer syslog dla zdarzen Pico: adres albo nazwa[:port] (puste = wylaczony)"),
+    "SYSLOG_STARTY": ("syslog_start", "syslog: pelne starty wezla TAK / NIE"),
     "KOMENDA_WLACZ": ("cmd_on", "komenda: wlacz Wi-Fi"), "KOMENDA_USPIJ": ("cmd_sleep", "komenda: uspij (Wi-Fi off)"),
     "KOMENDA_AP_WLACZ": ("cmd_ap_on", "komenda: staly AP wlacz"), "KOMENDA_AP_WYLACZ": ("cmd_ap_off", "komenda: staly AP wylacz"),
     "KOMENDA_TEMP": ("cmd_temp", "komenda: temperatura"),
@@ -1809,6 +1991,21 @@ def ustawienie_z_tekstu(t):
         m = {"WYSOKI": "1", "HIGH": "1", "1": "1", "NISKI": "0", "LOW": "0", "0": "0"}
         if w.upper() not in m:
             blad("RESET_STAN: podaj WYSOKI albo NISKI")
+        w = m[w.upper()]
+    elif klucz == "OCHRONA":                            # od 1.02.d
+        m = {"MIN": "0", "0": "0", "SREDNI": "1", "1": "1", "MAX": "2", "2": "2", "WYLACZ": "3", "WYLACZONA": "3", "3": "3"}
+        if w.upper() not in m:
+            blad("OCHRONA: podaj WYLACZ, MIN, SREDNI albo MAX")
+        w = m[w.upper()]
+    elif klucz == "SYSLOG_STARTY":                      # od 1.02.m
+        m = {"TAK": "1", "1": "1", "NIE": "0", "0": "0"}
+        if w.upper() not in m:
+            blad("SYSLOG_STARTY: podaj TAK albo NIE")
+        w = m[w.upper()]
+    elif klucz == "AUTO_LIMIT":                         # od 1.02.k
+        m = {"RAZ": "0", "0": "0", "DOBA": "1", "1": "1"}
+        if w.upper() not in m:
+            blad("AUTO_LIMIT: podaj RAZ albo DOBA")
         w = m[w.upper()]
     elif klucz in ("KANAL", "BRAK_ODPOWIEDZI", "RESET_CZAS"):
         if not w.lstrip("-").isdigit():
@@ -1948,6 +2145,7 @@ def main():
         epilog="Przyklady uzycia, opis trybow i lista wymaganych plikow:  ./wyslij_firmware.py --przyklady",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False)     # od 0.97.s: bez skrotow opcji (--ty nie zostanie --tylko-wyslij) - tylko pelne nazwy
+    ap.add_argument("--bez-kolorow", action="store_true", help="wylacz kolory w konsoli (od 1.01.g)")
     ap.add_argument("-f", "--firmware",
                     help="firmware-*.bin = aktualizacja (sam program); firmware-*.factory.bin = pelna instalacja")
     ap.add_argument("-c", "--config", metavar="PLIK",
@@ -1974,6 +2172,9 @@ def main():
     ap.add_argument("--przyklady", action="store_true", help="pokaz przyklady uzycia, tryby i wymagane pliki")
     ap.add_argument("--restart-pico", action="store_true", help="zrestartuj Pico (wymaga tokenu) i zakoncz")
     ap.add_argument("--pokaz-ustawienia", action="store_true", help="pokaz ustawienia Pico (bez hasel i tokenu)")
+    ap.add_argument("--pokaz-pin", action="store_true",
+                    help="PIN awaryjny Bluetooth (staly PIN, ktory Pico ustawia w trybie awaryjnym po instalacji bez konfiguracji); "
+                         "liczony lokalnie z hasla strony i soli (--sol, --pico-id albo zapamietana), bez wysylania czegokolwiek")
     ap.add_argument("--pico-id", metavar="ID", help="identyfikator Pico (12 znakow) - sol z pamieci skryptu, bez polaczenia z Pico")
     ap.add_argument("--sol", help="sol hasla Pico (32 znaki hex) do --przygotuj-serwer bez polaczenia z Pico; "
                                   "odczyt: strona Pico (u gory), LoRa SOL albo --pokaz-ustawienia")
@@ -2004,11 +2205,22 @@ def main():
     ap.add_argument("--usun-pakiet", nargs="?", const="", metavar="KTORY",
                     help="usun pakiet firmware z Pico - wiecej miejsca na logi. Bez wartosci: ostatni (nie pewny); "
                          "albo 1, 2, ostatni, pewny (pewny - najpierw --odznacz-pewny)")
+    ap.add_argument("--kasuj-nvs", action="store_true",
+                    help="skasuj NVS wezla (parowania BT, certyfikat HTTPS, licznik restartow; konfiguracja zostaje). "
+                         "Samo: od razu (wezel na chwile w trybie programowania). Z operacja (--z-pakietu, -f, --update, "
+                         "--downgrade): przy tym wgraniu, po zapisie programu")
+    ap.add_argument("--przywroc-kopie", action="store_true",
+                    help="przywroc ustawienia wezla z kopii Pico (ustawienia, kanaly, moduly, wlasciciel, klucze; wezel sie "
+                         "zrestartuje). Z --wymus: takze gdy kopia jest z innego modelu plytki albo z nowszej/innej glownej wersji firmware")
+    ap.add_argument("--pewna", action="store_true",
+                    help="z --przywroc-kopie: z kopii pewnej B (stan, ktory przetrwal 24 h) zamiast biezacej A")
     ap.add_argument("--logi-mail", action="store_true",
                     help="Pico wysle teraz komplet logow mailem (tez przy wylaczonej wysylce automatycznej) i zakoncz")
     ap.add_argument("--logi", nargs="?", const="", metavar="FOLDER",
-                    help="pobierz z Pico 3 logi (caly log wezla: flash + RAM, zdarzenia Pico, 2 ostatnie starty wezla) do FOLDER "
+                    help="pobierz z Pico 3 logi (log wezla: tylko nowe od ostatniego --logi - caly: --full-logi; zdarzenia Pico, 2 ostatnie starty wezla) do FOLDER "
                          "(domyslnie nowy folder logi_pico_RRRRMMDD_GGMM) i zakoncz")
+    ap.add_argument("--full-logi", nargs="?", const="", metavar="FOLDER",
+                    help="jak --logi, ale caly log wezla z flasha Pico (--logi daje tylko nowe wpisy od ostatniego pobrania skryptem)")
     ap.add_argument("--pico-fw", metavar="PLIK.bin",
                     help="aktualizacja programu Pico przez Wi-Fi (plik .bin z Arduino IDE: Szkic -> Eksportuj skompilowany plik)")
     ap.add_argument("--wymus", action="store_true", help="wyslij pakiet nawet jesli identyczny jest juz na Pico")
@@ -2032,6 +2244,9 @@ def main():
         ap.print_help()
         return
     a = ap.parse_args()
+    if a.full_logi is not None and a.logi is None:     # od 1.06: --full-logi = --logi z calym logiem wezla
+        a.logi = a.full_logi
+    kolory_wlacz(not a.bez_kolorow)
     for opcja in ("tylko_konfiguracja", "pokaz_konfiguracje"):   # --opcja PLIK = --opcja -c PLIK
         v = getattr(a, opcja)
         if isinstance(v, str):
@@ -2042,6 +2257,9 @@ def main():
         print("\033[2J\033[H", end="")                   # czysty ekran terminala
     print(f"wyslij_firmware.py wersja {WERSJA}  (pomyslodawca projektu: Rafal Cichosz, rpc)")
 
+    if a.pokaz_pin:
+        pokaz_pin(a)
+        return
     if a.przyklady:
         print(__doc__.split("TRYBY", 1)[1].join(["TRYBY", ""]) if "TRYBY" in __doc__ else __doc__)
         return
@@ -2099,6 +2317,24 @@ def main():
             blad("--downgrade bez wartosci dziala tylko razem z operacja (--z-pakietu, -f, --pico-fw); "
                  "samo przelaczenie: --downgrade wl / --downgrade wyl")
         downgrade_na_operacje(a)
+
+    if a.kasuj_nvs:                                    # od 1.03.e
+        z_op = a.z_pakietu or a.firmware or a.wyslij_pakiet
+        r = _post(a, "/nvs_kasuj", {"tryb": "wgranie" if z_op else "teraz"})
+        if r.status_code != 200:
+            blad(r.text)
+        print("Pico: " + r.text)
+        if not z_op:
+            return
+
+    if a.przywroc_kopie:                               # od 1.04.e
+        pr = {k: "1" for k, w in (("wymus", a.wymus), ("pewna", a.pewna)) if w}
+        r = _post(a, "/kopia_przywroc", pr or None)
+        if r.status_code != 200:
+            blad(r.text.replace("Odmowa: ", "") + ("\n        Kopia z innego modelu plytki albo innej wersji: dodaj --wymus, jesli na pewno pasuje."
+                                                    if "innego modelu" in r.text or "wersji" in r.text else ""))
+        print("Pico: " + r.text)
+        return
 
     if a.pico_fw:
         aktualizuj_pico(a)

@@ -15,7 +15,7 @@ services:
     volumes:
       - /dev/bus/usb:/dev/bus/usb
       - /sys:/sys:ro
-      - /volume1/docker/pico-debug/logi:/logs
+      - /volume1/home/rpc/pico_debuger:/logs
       - /volume1/Docker/pico-debug/apt-cache:/var/cache/apt/archives
       - /volume1/Docker/pico-debug/apt-lists:/var/lib/apt/lists
       - /volume1/Docker/pico-debug/openocd-rpi:/opt/openocd-rpi

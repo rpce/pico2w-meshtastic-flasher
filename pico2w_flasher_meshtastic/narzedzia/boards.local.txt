@@ -1,0 +1,19 @@
+# boards.local.txt - wlasny podzial flasha dla Pico 2 W (flasher Meshtastic, od 1.07.a)
+# Polozyc obok boards.txt: %LOCALAPPDATA%\Arduino15\packages\rp2040\hardware\rp2040\6.3.2\
+# Po dodaniu: Narzedzia -> Reload Board Data (albo restart IDE).
+# UWAGA: wybierac dopiero od 1.07.a (wersja z przeniesieniem ustawien) - starsze wersje stracilyby ustawienia Pico.
+#
+# Uklad (XIP 0x10000000 = 268435456):
+#   program        0x10000000 - 0x100FE000   1 040 384 B (jak dotad, ale bez malego FS w srodku)
+#   duzy LittleFS  0x100FE000 - 0x103DE000   2 883 584 B (3 MB - 128 KB)  -> _FS_start .. _FS_end
+#   ustawienia     0x103DE000 - 0x103FE000     131 072 B (128 KB, na stale) -> od _FS_end
+#   EEPROM         0x103FE000 - 0x10400000       8 192 B (jak w boards.txt)
+# Granice program/duzy FS mozna pozniej przesunac bez przenoszenia ustawien.
+
+rpipico2w.menu.flash.4194304_3014656=4MB (Sketch: 1MB, FS: 2.875MB, cfg: 128KB)
+rpipico2w.menu.flash.4194304_3014656.upload.maximum_size=1040384
+rpipico2w.menu.flash.4194304_3014656.build.flash_total=4194304
+rpipico2w.menu.flash.4194304_3014656.build.flash_length=1040384
+rpipico2w.menu.flash.4194304_3014656.build.eeprom_start=272621568
+rpipico2w.menu.flash.4194304_3014656.build.fs_start=269475840
+rpipico2w.menu.flash.4194304_3014656.build.fs_end=272490496
