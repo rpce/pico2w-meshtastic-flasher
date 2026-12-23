@@ -1,0 +1,220 @@
+diff -ruN a/Adafruit_TinyUSB_Arduino/src/arduino/cdc/Adafruit_USBH_CDC.cpp b/Adafruit_TinyUSB_Arduino/src/arduino/cdc/Adafruit_USBH_CDC.cpp
+--- a/Adafruit_TinyUSB_Arduino/src/arduino/cdc/Adafruit_USBH_CDC.cpp	2026-12-22 23:56:59.423560616 +0100
++++ b/Adafruit_TinyUSB_Arduino/src/arduino/cdc/Adafruit_USBH_CDC.cpp	2026-12-22 23:57:05.064692143 +0100
+@@ -29,7 +29,8 @@
+ 
+ #include "tusb_option.h"
+ 
+-#if CFG_TUH_ENABLED && CFG_TUH_MSC
++// PATCH: bylo CFG_TUH_MSC (blad Adafruit) - host CDC znikal przy wylaczonym MSC
++#if CFG_TUH_ENABLED && CFG_TUH_CDC
+ 
+ #include "tusb.h"
+ 
+diff -ruN a/Adafruit_TinyUSB_Arduino/src/arduino/ports/rp2040/tusb_config_rp2040.h b/Adafruit_TinyUSB_Arduino/src/arduino/ports/rp2040/tusb_config_rp2040.h
+--- a/Adafruit_TinyUSB_Arduino/src/arduino/ports/rp2040/tusb_config_rp2040.h	2026-12-22 23:56:59.423666586 +0100
++++ b/Adafruit_TinyUSB_Arduino/src/arduino/ports/rp2040/tusb_config_rp2040.h	2026-12-22 23:57:05.064270083 +0100
+@@ -137,6 +137,13 @@
+ // max device support (excluding hub device): 1 hub typically has 4 ports
+ #define CFG_TUH_DEVICE_MAX (3 * CFG_TUH_HUB + 1)
+ 
++// PATCH (Pico2W flasher 1.05.c): w trybie hosta (USE_TINYUSB_HOST - flasher) tylko CDC + mostki + hub; MIDI/MSC/HID wylaczone
++// (ok. 3 KB flash, 1-2 KB RAM). Inne szkice (tryb urzadzenia, np. klawiatura HID) - bez zmian, wartosci oryginalne.
++#ifdef USE_TINYUSB_HOST
++#define CFG_TUH_MIDI 0
++#define CFG_TUH_MSC 0
++#define CFG_TUH_HID 0
++#else
+ // enable MIDI Host
+ #define CFG_TUH_MIDI 1
+ 
+@@ -149,6 +156,7 @@
+ // Number of HIDs
+ // typical keyboard + mouse device can have 3,4 HID interfaces
+ #define CFG_TUH_HID (3 * CFG_TUH_DEVICE_MAX)
++#endif // USE_TINYUSB_HOST (PATCH)
+ 
+ // Number of CDC interfaces
+ // FTDI and CP210x are not part of CDC class, only to re-use CDC driver API
+@@ -158,18 +166,20 @@
+ #define CFG_TUH_CDC_CH34X 1
+ 
+ // RX & TX fifo size
+-#define CFG_TUH_CDC_RX_BUFSIZE 128
+-#define CFG_TUH_CDC_TX_BUFSIZE 128
++// PATCH: bylo 128/128 - wieksze bufory dla szybkiego logu i wgrywania firmware
++#define CFG_TUH_CDC_RX_BUFSIZE 4096
++#define CFG_TUH_CDC_TX_BUFSIZE 1024
+ 
+ // Set Line Control state on enumeration/mounted:
+ // DTR ( bit 0), RTS (bit 1)
+-#define CFG_TUH_CDC_LINE_CONTROL_ON_ENUM 0x03
++// PATCH: wylaczone - DTR=1 RTS=0 ustawia szkic (0x03 resetowaloby ESP32-S3)
++// #define CFG_TUH_CDC_LINE_CONTROL_ON_ENUM 0x03
+ 
+ // Set Line Coding on enumeration/mounted, value for cdc_line_coding_t
+ // bit rate = 115200, 1 stop bit, no parity, 8 bit data width
+ // This need Pico-PIO-USB at least 0.5.1
+-#define CFG_TUH_CDC_LINE_CODING_ON_ENUM                                        \
+-  { 115200, CDC_LINE_CODING_STOP_BITS_1, CDC_LINE_CODING_PARITY_NONE, 8 }
++// PATCH: wylaczone - flasher sam ustawia DTR/RTS i predkosc (bez "\" na koncu komentarza: -Wcomment)
++// #define CFG_TUH_CDC_LINE_CODING_ON_ENUM { 115200, CDC_LINE_CODING_STOP_BITS_1, CDC_LINE_CODING_PARITY_NONE, 8 }
+ 
+ #ifdef __cplusplus
+ }
+diff -ruN a/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/hcd_rp2040.c b/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/hcd_rp2040.c
+--- a/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/hcd_rp2040.c	2026-12-22 23:56:59.423775308 +0100
++++ b/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/hcd_rp2040.c	2026-12-22 23:57:05.064761549 +0100
+@@ -170,7 +170,8 @@
+         const uint16_t buf_len = bc16 & USB_BUF_CTRL_LEN_MASK;
+         ep->remaining_len += buf_len;
+         ep->next_pid ^= 1u;
+-        if (is_out) {
++        // PATCH: przy zakonczonym transferze user_buf = 0 - bez tego 0 - len = 0xFFFFFFF9 i HardFault przy kolejnym starcie
++        if (is_out && ep->user_buf != NULL) {
+           ep->user_buf -= buf_len;
+         }
+       }
+@@ -307,6 +308,8 @@
+   if (status & USB_INTS_HOST_CONN_DIS_BITS) {
+     uint8_t speed = dev_speed();
+     if (speed == SIE_CTRL_SPEED_DISCONNECT) {
++      // PATCH: zatrzymaj ewentualny trwający transfer EPX (urządzenie zniknęło), bez czekania w przerwaniu
++      usb_hw->sie_ctrl = (usb_hw->sie_ctrl & SIE_CTRL_BASE_MASK) | USB_SIE_CTRL_STOP_TRANS_BITS;
+       hcd_event_device_remove(RHPORT_NATIVE, true);
+     } else {
+       if (speed == SIE_CTRL_SPEED_LOW) {
+@@ -359,12 +362,20 @@
+   if (status & USB_INTS_EPX_STOPPED_ON_NAK_BITS) {
+     usb_hw_clear->nak_poll = USB_NAK_POLL_EPX_STOPPED_ON_NAK_BITS;
+     hw_endpoint_t *next_ep = epx_next_pending(epx);
++    // PATCH: kontekst zapisujemy / transfer wznawiamy tylko dla AKTYWNEGO epx. Po zakonczonym transferze (np. przy restarcie
++    // hosta albo odlaczeniu) zapis kontekstu oznaczal martwy endpoint jako czekajacy, z user_buf 0xFFFFFFF9 -> HardFault w IRQ USB
+     if (next_ep != NULL) {
+-      epx_save_context(epx);
++      if (epx->state == EPSTATE_ACTIVE) {
++        epx_save_context(epx);
++      } else {
++        usbh_dpram->epx_buf_ctrl = 0;
++      }
+       epx_switch_ep(next_ep);
+     } else {
+       usb_hw_clear->nak_poll = USB_NAK_POLL_STOP_EPX_ON_NAK_BITS;
+-      sie_start_xfer(false, TUSB_DIR_IN == tu_edpt_dir(epx->ep_addr), epx->need_pre);
++      if (epx->state == EPSTATE_ACTIVE) {
++        sie_start_xfer(false, TUSB_DIR_IN == tu_edpt_dir(epx->ep_addr), epx->need_pre);
++      }
+     }
+   }
+   #else
+@@ -394,9 +405,19 @@
+   }
+   #endif
+ 
++  // PATCH: przerwanie RESUME jest włączone w hcd_init, ale nie było obsługiwane.
++  // Przy resecie/odłączeniu urządzenia flaga zostawała ustawiona -> przerwanie wywoływało się
++  // bez końca i program główny stawał. Kasujemy flagę.
++  if (status & USB_INTS_HOST_RESUME_BITS) {
++    usb_hw_clear->sie_status = USB_SIE_STATUS_RESUME_BITS;
++  }
++
++  // PATCH: błąd sekwencji danych kończy transfer błędem zamiast zatrzymywać cały program (panic)
+   if (status & USB_INTS_ERROR_DATA_SEQ_BITS) {
+     usb_hw_clear->sie_status = USB_SIE_STATUS_DATA_SEQ_ERROR_BITS;
+-    panic("Data Seq Error \n");
++    if (epx->state == EPSTATE_ACTIVE) {
++      xfer_complete_isr(epx, XFER_RESULT_FAILED, false);
++    }
+   }
+ }
+ 
+@@ -697,8 +718,8 @@
+   (void)dev_addr;
+   (void)ep_addr;
+ 
+-  panic("hcd_clear_stall");
+-  // return true;
++  // PATCH: brak obsługi - zwracamy błąd zamiast panic()
++  return false;
+ }
+ 
+ #endif
+diff -ruN a/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/rp2040_usb.c b/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/rp2040_usb.c
+--- a/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/rp2040_usb.c	2026-12-22 23:56:59.424168909 +0100
++++ b/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/rp2040_usb.c	2026-12-22 23:57:05.064796951 +0100
+@@ -117,9 +117,8 @@
+ void __tusb_irq_path_func(bufctrl_write32)(io_rw_32 *buf_reg, uint32_t value) {
+   const uint32_t current    = *buf_reg;
+   const uint32_t avail_mask = USB_BUF_CTRL_AVAIL | (USB_BUF_CTRL_AVAIL << 16);
+-  if (current & value & avail_mask) {
+-    panic("buf_ctrl @ 0x%lX already available", (uintptr_t)buf_reg);
+-  }
++  // PATCH: wyścig po odłączeniu urządzenia - nadpisujemy bufor zamiast panic()
++  (void)current; (void)avail_mask;
+   *buf_reg = value & ~(USB_BUF_CTRL_AVAIL | (USB_BUF_CTRL_AVAIL << 16)); // write other bits first
+ 
+   // Section 4.1.2.7.1 (rp2040) / 12.7.3.7.1 (rp2350) Concurrent access: after write to buffer control,
+@@ -135,9 +134,8 @@
+ 
+ void __tusb_irq_path_func(bufctrl_write16)(io_rw_16 *buf_reg16, uint16_t value) {
+   const uint16_t current = *buf_reg16;
+-  if (current & value & USB_BUF_CTRL_AVAIL) {
+-    panic("buf_ctrl @ 0x%lX already available", (uintptr_t)buf_reg16);
+-  }
++  // PATCH: wyścig po odłączeniu urządzenia - nadpisujemy bufor zamiast panic()
++  (void)current;
+   *buf_reg16 = value & (uint16_t)~USB_BUF_CTRL_AVAIL; // write other bits first
+ 
+   // Section 4.1.2.7.1 (rp2040) / 12.7.3.7.1 (rp2350) Concurrent access
+diff -ruN a/lwIP_Ethernet/src/LwipEthernet.cpp b/lwIP_Ethernet/src/LwipEthernet.cpp
+--- a/lwIP_Ethernet/src/LwipEthernet.cpp	2026-12-22 23:56:59.424331895 +0100
++++ b/lwIP_Ethernet/src/LwipEthernet.cpp	2026-12-22 23:57:05.064152247 +0100
+@@ -68,7 +68,12 @@
+ #else
+ #if defined(PICO_CYW43_SUPPORTED)
+     if (rp2040.isPicoW()) {
+-        cyw43_arch_lwip_begin();
++        // PATCH (z arduino-pico 6.5.0, #3616): blokada kontekstu wprost - cyw43_arch_lwip_begin() idzie przez wskaznik
++        // sterownika, ktory cyw43_arch_deinit() (wylaczenie Wi-Fi) zeruje, zanim usunie workery lwIP -> odwolanie do NULL
++        async_context_t *ctx = cyw43_arch_async_context();
++        if (ctx) {
++            async_context_acquire_lock_blocking(ctx);
++        }
+         return;
+     }
+ #endif
+@@ -82,7 +87,11 @@
+ #else
+ #if defined(PICO_CYW43_SUPPORTED)
+     if (rp2040.isPicoW()) {
+-        cyw43_arch_lwip_end();
++        // PATCH (z 6.5.0, #3616): j.w.
++        async_context_t *ctx = cyw43_arch_async_context();
++        if (ctx) {
++            async_context_release_lock(ctx);
++        }
+         return;
+     }
+ #endif
+@@ -239,12 +248,21 @@
+ // This will only be called under the protection of the async context mutex, so no re-entrancy checks needed
+ static void ethernet_timeout_reached(__unused async_context_t *context, __unused async_at_time_worker_t *worker) {
+     assert(worker == &ethernet_timeout_worker);
++    // PATCH (z arduino-pico 6.5.0, #3685): obsluga w tle oglasza prace w lwIP jak LWIPMutex, zeby przerwanie
++    // od pakietu (LwipIntfDev::_irq, wyzszy priorytet) odlozylo sie zamiast wejsc drugi raz w
++    // handlePackets()/sys_check_timeouts() - inaczej psuja sie listy timerow lwIP i kolejki sterownika
++    __inLWIP = __inLWIP + 1;
+     ethernet_arch_lwip_gpio_mask(); // Ensure non-polled devices won't interrupt us
+     for (auto handlePacket : _handlePacketList) {
+         handlePacket.second();
+         sys_check_timeouts();
+     }
+     ethernet_arch_lwip_gpio_unmask();
++    __inLWIP = __inLWIP - 1;
++    if (__needsIRQEN && !__inLWIP) {
++        __needsIRQEN = false;
++        ethernet_arch_lwip_gpio_unmask();
++    }
+ }
+ 
+ // The when pending worker that's always pending and scheduling the actual ethernet_timeout_worker seems redundant
