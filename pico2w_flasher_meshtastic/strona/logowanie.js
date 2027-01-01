@@ -32,29 +32,29 @@ const TE=s=>new TextEncoder().encode(s), HX=b=>Array.from(b,x=>x.toString(16).pa
       UH=s=>new Uint8Array(s.match(/../g).map(x=>parseInt(x,16))), RND=n=>crypto.getRandomValues(new Uint8Array(n));
 // nowe haslo: sol + skrot liczone tutaj, skrot zaszyfrowany kluczem sesji (haslo nie idzie siecia)
 function nowyTok(haslo){
-  const k=sessionStorage.getItem('pk'); if(!k) throw new Error('Zaloguj sie ponownie (brak klucza sesji)');
+  const k=sessionStorage.getItem('pk'); if(!k) throw new Error('{{Zaloguj sie ponownie (brak klucza sesji)||Log in again (no session key)}}');
   const sol=HX(RND(16)), hs=pbkdf(TE(haslo),UH(sol)), m=hmac(UH(k),TE('zmiana:'+sol)), x=new Uint8Array(32);
   for(let i=0;i<32;i++)x[i]=hs[i]^m[i];
   try{ localStorage.setItem('solN_'+(sessionStorage.getItem('pid')||''),sol); }catch(e){}
   return {tok_sol:sol,tok_hash_x:HX(x),tok_len:String(haslo.length)};}
 async function zaloguj(){
   const t=document.getElementById('pw').value, e=document.getElementById('lerr');
-  e.textContent='Logowanie...';
+  e.textContent='{{Logowanie...||Logging in...}}';
   const r0=await fetch('/hello',{credentials:'same-origin'}); const h=await r0.text();
   if(r0.status!=200){ e.textContent=h; return; }
   const sol=(h.match(/sol=([0-9a-f]+)/)||[])[1], np=(h.match(/np=([0-9a-f]+)/)||[])[1];
   const pid=(h.match(/id=([0-9a-f]+)/)||[])[1]||''; sessionStorage.setItem('pid',pid);
   let zn=null; try{ zn=localStorage.getItem('sol_'+pid); }catch(x){}
   let zm=null; try{ zm=localStorage.getItem('solN_'+pid); }catch(x){}
-  if(zn&&zn!=sol&&zm!=sol&&!confirm('UWAGA: Pico '+pid+' ma inna sol hasla niz ostatnio.\nJesli nie zmieniales hasla, to moze byc podstawione urzadzenie - nie loguj sie.\nKontynuowac?')){ e.textContent='Przerwano'; return; }
+  if(zn&&zn!=sol&&zm!=sol&&!confirm('{{UWAGA: Pico ||WARNING: Pico }}'+pid+'{{ ma inna sol hasla niz ostatnio.\nJesli nie zmieniales hasla, to moze byc podstawione urzadzenie - nie loguj sie.\nKontynuowac?|| has a different password salt than last time.\nIf you did not change the password, it may be a substituted device - do not log in.\nContinue?}}')){ e.textContent='{{Przerwano||Aborted}}'; return; }
   const nc=HX(RND(16)), K=hmac(pbkdf(TE(t),UH(sol)),TE('K:'+np+':'+nc)), P=HX(hmac(K,TE('login')));
   const r=await fetch('/auth2',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},
     body:new URLSearchParams({nc:nc,p:P,k:'strona'})});
   const odp=await r.text();
-  if(r.status!=200){ e.textContent=odp||'Zle haslo'; return; }
-  if((odp.match(/pico=([0-9a-f]+)/)||[])[1]!=HX(hmac(K,TE('pico')))){ e.textContent='Odpowiedz nie pochodzi od tego Pico!'; return; }
+  if(r.status!=200){ e.textContent=odp||'{{Zle haslo||Wrong password}}'; return; }
+  if((odp.match(/pico=([0-9a-f]+)/)||[])[1]!=HX(hmac(K,TE('pico')))){ e.textContent='{{Odpowiedz nie pochodzi od tego Pico!||Reply does not come from this Pico!}}'; return; }
   sessionStorage.setItem('pk',HX(K)); sessionStorage.setItem('sid',(odp.match(/sid=([0-9a-f]+)/)||[])[1]||''); sessionStorage.setItem('sol',sol);
   try{ localStorage.setItem('sol_'+pid,sol); }catch(x){}
   if(odp.indexOf('stan=ZMIEN')>=0) sessionStorage.setItem('zmien','1');
-  e.textContent='Zalogowano, wczytuje strone...'; location.replace('/p');
+  e.textContent='{{Zalogowano, wczytuje strone...||Logged in, loading page...}}'; location.replace('/p'+location.hash);
 }
