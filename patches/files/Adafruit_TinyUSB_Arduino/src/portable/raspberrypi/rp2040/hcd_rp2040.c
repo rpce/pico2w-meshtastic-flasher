@@ -416,6 +416,13 @@ static void __tusb_irq_path_func(hcd_rp2040_irq)(void) {
   if (status & USB_INTS_ERROR_DATA_SEQ_BITS) {
     usb_hw_clear->sie_status = USB_SIE_STATUS_DATA_SEQ_ERROR_BITS;
     if (epx->state == EPSTATE_ACTIVE) {
+      // PATCH (28.12.2026): urzadzenie po resecie bez odlaczenia (ESP32-S3 USB-Serial/JTAG) zaczyna od DATA0, a host
+      // moze czekac na DATA1. Co drugi kolejny blad sekwencji odwracamy oczekiwany PID - transfer ponawiany przez
+      // cdc_host trafia wtedy w zgodna parzystosc niezaleznie od tego, jak sprzet przestawil PID przy bledzie.
+      static uint8_t seq_bledy = 0;
+      if (seq_bledy++ & 1u) {
+        epx->next_pid ^= 1u;
+      }
       xfer_complete_isr(epx, XFER_RESULT_FAILED, false);
     }
   }

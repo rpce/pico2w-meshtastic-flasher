@@ -350,6 +350,16 @@ bool __tusb_irq_path_func(rp2usb_xfer_continue)(hw_endpoint_t *ep, io_rw_32 *ep_
   io_rw_16 *buf_reg16  = (io_rw_16 *)buf_reg;
   uint16_t  buf_ctrl16 = *(buf_reg16 + buf_id);
 
+  // PATCH (29.12.2026): przestarzaly sygnal "bufor gotowy" po transferze zakonczonym bledem (blad sekwencji, brak
+  // odpowiedzi przy resecie/brownoucie urzadzenia). Od 28.12 cdc_host od razu zleca odbior ponownie, wiec sygnal trafial
+  // na NOWY, jeszcze pusty bufor -> assert w bufctrl_sync16 (rp2040_usb.c, "buf_ctrl & USB_BUF_CTRL_FULL") i restart
+  // Pico (hfox 29.12: 4 razy w 2 h). Bufor bez danych (odbior) / z niewyslanymi danymi (nadawanie) = sygnal nie dotyczy
+  // tego transferu: pomijamy go, bufor zostaje uzbrojony i sprzet zglosi go jeszcze raz, gdy naprawde sie zapelni.
+  if (is_rx ? !(buf_ctrl16 & USB_BUF_CTRL_FULL) : (buf_ctrl16 & USB_BUF_CTRL_FULL)) {
+    hw_endpoint_lock_update(ep, -1);
+    return false;
+  }
+
   const uint16_t xact_bytes = bufctrl_sync16(ep, is_rx, buf_ctrl16, dpram_buf);
   const bool     is_last    = buf_ctrl16 & USB_BUF_CTRL_LAST;
   const bool     is_short   = xact_bytes < ep->max_packet_size;

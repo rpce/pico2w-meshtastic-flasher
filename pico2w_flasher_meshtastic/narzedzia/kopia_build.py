@@ -15,8 +15,12 @@ z podfolderem release\\ (<nazwa_szkicu>_<wersja>.uf2 / .bin / _elf.zip). Kopie f
 Od 1.02.r: wifi_dane.h kopiowany z zamaskowanymi danymi logowania ("***", oprocz strefy czasowej).
 Hook w platform.local.txt dziala dla KAZDEGO szkicu, wiec ten plik musi byc w podfolderze narzedzia kazdego szkicu.
 Uzycie: python kopia_build.py <build.path> <build.project_name> <build.source.path> <folder_kopii> [ile_trzymac]
+Od 1.09.s-t1: jezyk w nazwach (linia "#define JEZYK_EN 0/1" w .ino): folder v1.09.s_PL_<data> / v1.09.s_EN_<data>,
+pliki pico2w_flasher_1.09.s_PL.bin, ..._EN_elf.zip; osobny znacznik ostatniej kopii dla EN (.ostatnia_kopia_en),
+zeby kompilacje PL i EN na przemian nie robily duplikatow. Szkic bez JEZYK_EN - nazwy jak dawniej (bez jezyka).
+Usuwanie starych kopii sortuje po dacie z nazwy folderu (niezaleznie od dopisku jezyka).
 Nigdy nie zatrzymuje kompilacji (zawsze kod 0)."""
-import os, sys, shutil, hashlib, datetime
+import os, sys, shutil, hashlib, datetime, re
 
 POMIN = (".ffs_batch", ".ffs_gui", ".tmp", ".bak", ".zopfli_proba")
 POMIN_NAZWY = ()
@@ -130,19 +134,23 @@ try:
         h.update(n.encode()); h.update(open(p, "rb").read())
     odcisk = h.hexdigest()
 
+    tino = open(os.path.join(src, "pico2w_flasher_meshtastic.ino"), encoding="utf-8", errors="replace").read()
+    mj = re.search(r"^#define\s+JEZYK_EN\s+(\d)", tino, re.M)               # od 1.09.s-t1: jezyk w nazwach
+    jez = ("EN" if mj.group(1) == "1" else "PL") if mj else ""
+    sjez = "_" + jez if jez else ""
+
     os.makedirs(cel, exist_ok=True)
-    znacznik = os.path.join(cel, ".ostatnia_kopia")
+    znacznik = os.path.join(cel, ".ostatnia_kopia" + ("_en" if jez == "EN" else ""))
     if os.path.isfile(znacznik) and open(znacznik).read().strip() == odcisk:
-        print("kopia_build: bez zmian od ostatniej kopii - pomijam")
+        print(f"kopia_build: bez zmian od ostatniej kopii{(' ' + jez) if jez else ''} - pomijam")
         sys.exit(0)
 
-    import re
-    m = re.search(r'#define\s+PICO_VER\s+"([^"]+)"', open(os.path.join(src, "pico2w_flasher_meshtastic.ino"), encoding="utf-8", errors="replace").read())
+    m = re.search(r'#define\s+PICO_VER\s+"([^"]+)"', tino)
     wer = m.group(1) if m else "x"
-    mp = re.search(r'#define\s+PICO_POPR\s+"([^"]*)"', open(os.path.join(src, "pico2w_flasher_meshtastic.ino"), encoding="utf-8", errors="replace").read())
+    mp = re.search(r'#define\s+PICO_POPR\s+"([^"]*)"', tino)
     werp = wer + ("." + mp.group(1) if mp and mp.group(1) else "")    # od 0.97.b: z litera poprawki (0.97.e) - w nazwach folderu i plikow
     teraz = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    d = os.path.join(cel, f"v{werp}_{teraz}")
+    d = os.path.join(cel, f"v{werp}{sjez}_{teraz}")
     for p, n in pliki:
         q = os.path.join(d, n)
         os.makedirs(os.path.dirname(q), exist_ok=True)
@@ -153,7 +161,7 @@ try:
     # od 0.95: pliki do wydania z wersja w nazwie (build\ zostaje bez zmian - adres.py i porownania)
     import zipfile
     rel = os.path.join(d, "release"); os.makedirs(rel, exist_ok=True)
-    baza = f"pico2w_flasher_{werp}"
+    baza = f"pico2w_flasher_{werp}{sjez}"
     for ext in (".uf2", ".bin"):
         p = os.path.join(bp, proj + ext)
         if os.path.isfile(p):
@@ -163,20 +171,22 @@ try:
         with zipfile.ZipFile(os.path.join(rel, baza + "_elf.zip"), "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
             z.write(p, baza + ".elf")
     # od 0.96: skrypt do wydania (z narzedzia\) - z kontrola wersji wzgledem programu
-    p = os.path.join(src, "narzedzia", "wyslij_firmware.py")
-    if os.path.isfile(p):
-        ms = re.search(r'^WERSJA = "([^"]+)"', open(p, encoding="utf-8", errors="replace").read(), re.M)
-        ws = ms.group(1) if ms else "?"
-        shutil.copy2(p, os.path.join(rel, "wyslij_firmware.py"))
-        if ws != wer:
-            print(f"kopia_build: UWAGA - wyslij_firmware.py ma wersje {ws}, a program {wer} (podmien skrypt w narzedzia)")
-    else:
-        print("kopia_build: UWAGA - brak narzedzia\\wyslij_firmware.py - wydanie bez skryptu")
+    # od 1.09.t: obie wersje jezykowe (wyslij_firmware.py PL, send_firmware.py EN - generowane z skrypt_zrodlo.py)
+    for nazwa_skr in ("wyslij_firmware.py", "send_firmware.py"):
+        p = os.path.join(src, "narzedzia", nazwa_skr)
+        if os.path.isfile(p):
+            ms = re.search(r'^WERSJA = "([^"]+)"', open(p, encoding="utf-8", errors="replace").read(), re.M)
+            ws = ms.group(1) if ms else "?"
+            shutil.copy2(p, os.path.join(rel, nazwa_skr))
+            if ws != wer:
+                print(f"kopia_build: UWAGA - {nazwa_skr} ma wersje {ws}, a program {wer} (podmien skrypt w narzedzia)")
+        elif nazwa_skr == "wyslij_firmware.py":
+            print("kopia_build: UWAGA - brak narzedzia\\wyslij_firmware.py - wydanie bez skryptu")
     print(f"kopia_build: do wydania -> {rel}")
 
     if trzymaj > 0:                                                    # usun najstarsze ponad limit
         kopie = sorted((x for x in os.listdir(cel) if os.path.isdir(os.path.join(cel, x)) and x.startswith("v") and "_" in x),
-                       key=lambda x: x.split("_", 1)[1])            # od najstarszej (po dacie, nie po wersji)
+                       key=lambda x: (re.search(r"\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d", x) or re.search("", x)).group(0))   # od najstarszej (po dacie z nazwy, nie po wersji ani jezyku)
         for x in kopie[:-trzymaj]:
             shutil.rmtree(os.path.join(cel, x), ignore_errors=True)
             print(f"kopia_build: usunieto stara kopie {x}")

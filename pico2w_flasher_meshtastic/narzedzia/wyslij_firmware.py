@@ -130,7 +130,7 @@ USTAWIENIA PICO (od 0.26; wszystko oprocz tokenu - token zmieniasz tylko na stro
   INTERNET_TEST (np. google.com; puste = wylaczone - sprawdzanie internetu po bledzie MQTT, maila, pobierania),
   SYSLOG (adres serwera syslog dla zdarzen Pico, np. 192.168.1.10 albo nas.lan:514; puste = wylaczony),
   SYSLOG_STARTY (TAK / NIE - pelne starty wezla na syslog),
-  TRYB_SIECI (wifi / eth / oba / brak), MODUL_ETH (W5500 / W5100S), HOP (0-7), STRONA (WL / WYL),
+  TRYB_SIECI (wifi / eth / oba / brak), MODUL_ETH (W5500 / W5100S / W5100S_AWARYJNY), HOP (0-7), STRONA (WL / WYL),
   DEBUG_LOG_AUTO (TAK / NIE), ZASOBY_LORA (TAK / NIE), LOGI_FLASH (TAK / NIE), ZEW_FLASH (AUTO / WYL), ZEW_FLASH_SPI (4 / 10 / 20 / 30 MHz), FILTR_LOGOW ("Packet RX:;Packet TX:", puste = pelne logi),
   MAIL_SERWER (np. smtp.gmail.com albo serwer:port, TLS; puste = bez maili), MAIL_LOGIN (adres nadawcy), MAIL_HASLO, MAIL_DO
   (odbiorca, kilka po przecinku), PORT_WEZLA (0 / 30m / 2h / 1d, max 7d - port TCP 4403 do wezla, tylko siec lokalna),
@@ -220,7 +220,7 @@ def pokaz_stan(tekst):
     if not kaf:
         return                                          # starsze Pico bez tablicy stanu
     _STAN_POKAZANY = True
-    nz = {"W": "Wezel", "S": "Siec", "P": "Pico", "M": "Pamiec", "O": "Ochrona", "Z": "Zasilanie"}
+    nz = {"W": "Wezel", "S": "Siec", "P": "Pico", "M": "Pamiec", "O": "Ochrona", "Z": "Zagrozenia"}
     cz = []
     for k in kaf:
         if len(k) < 4:
@@ -246,13 +246,19 @@ def _pico_zajete(fn, ponawiaj_brak):
                 print(f"  Pico nie odpowiada (moze wysyla maila) - ponawiam za 10 s ({type(e).__name__})")
                 time.sleep(10)
                 continue
-            if r.status_code == 503 and "przerwany odbior zostanie zwolniony" in r.text and time.time() < koniec + 90:
+            if r.status_code == 503 and ("przerwany odbior zostanie zwolniony" in r.text or "interrupted upload will be released" in r.text) and time.time() < koniec + 90:
                 # od 0.97: Pico czeka jeszcze na kawalki przerwanego pakietu (np. po Ctrl+C) - zwalnia go po 3 min ciszy
                 s = max(5, min(int(r.headers.get("Retry-After", "20") or 20), 30))
                 print(f"  {r.text.strip()} - czekam {s} s")
                 time.sleep(s)
                 continue
-            if r.status_code == 503 and r.text.startswith("Pico zajete") and time.time() < koniec:
+            if r.status_code == 409 and r.text.startswith(("Bufor Pico zajety", "Pico buffer busy")) and time.time() < koniec:   # od 1.09.t: Pico PL albo EN
+                # od 1.08.z: wspolny bufor Pico chwilowo zajety (np. kopia ustawien wezla co 10 min, kilka sekund) -
+                # Pico odmawia, zanim cokolwiek ruszy (mail, logi), wiec ponowienie jest bezpieczne
+                print(f"  {r.text.strip()} - czekam 10 s")
+                time.sleep(10)
+                continue
+            if r.status_code == 503 and r.text.startswith(("Pico zajete", "Pico busy")) and time.time() < koniec:
                 try:
                     s = int(r.headers.get("Retry-After", "10"))
                 except ValueError:
@@ -275,7 +281,9 @@ if requests is not None:
     requests.get = _pico_zajete(requests.get, True)
     requests.post = _pico_zajete(requests.post, False)
 
-WERSJA = "1.07"
+WERSJA = "1.10"
+JEZYK = "pl"                                # od 1.09.t (runda 9): jezyk tej kopii skryptu (zrodlo: skrypt_zrodlo.py)
+_SUMY_JEZYKOW = {"pl": "0b6caeee06b0b955", "en": "b240703260912437"}                                  # wpisuje zrob_zasoby: sumy obu wersji jezykowych (bez tej linii)
 PAKIET_MIEJSCE = ""                                 # dokad Pico zapisuje pakiet (naglowek X-Miejsce)
 DEFAULT_IP = "192.168.4.1"
 DEFAULT_TOKEN = "MojeBezpieczneHaslo123"
@@ -291,10 +299,23 @@ def sciezka_pokaz(p):
 
 DEFAULT_VENV = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".pico_meshtastic_env")
 ZNACZNIK_VENV = "WYSLIJ_FW_VENV_GOTOWE"
+ZNACZNIK_WYMUS_AKT = "WYSLIJ_FW_WYMUS_AKTUALIZACJE"     # od 1.08.w: --aktualizuj (przekazywane do procesu w venv)
+AKT_ZNACZNIK = ".ostatnia_aktualizacja"                  # od 1.08.w: plik w venv z czasem ostatniej udanej aktualizacji (najwyzej raz na dobe)
+ZNACZNIK_BEZ_AKT = "WYSLIJ_FW_VENV_BEZ_AKTUALIZACJI"   # od 1.08.r: venv uruchomiony bez aktualizacji (np. przez brak requests)
 
 
 if os.name == "nt":
     os.system("")                                           # Windows: wlacza kody ANSI (czyszczenie ekranu) w konsoli
+    try:                                                    # od 1.08.p: QuickEdit wylaczony na czas skryptu - klikniecie w okno
+        import ctypes, atexit                               # zaczyna zaznaczanie i Windows wstrzymuje skrypt (wyglada jak zawieszenie)
+        _k32 = ctypes.windll.kernel32
+        _hWe = _k32.GetStdHandle(-10)                       # STD_INPUT_HANDLE
+        _trybWe = ctypes.c_uint32()
+        if _k32.GetConsoleMode(_hWe, ctypes.byref(_trybWe)) and (_trybWe.value & 0x40):
+            _k32.SetConsoleMode(_hWe, (_trybWe.value & ~0x40) | 0x80)   # bez ENABLE_QUICK_EDIT_MODE, z ENABLE_EXTENDED_FLAGS
+            atexit.register(_k32.SetConsoleMode, _hWe, _trybWe.value)   # przy wyjsciu poprzednie ustawienie okna
+    except Exception:
+        pass
     try:
         sys.stdout.reconfigure(errors="replace")            # znaki spoza strony kodowej konsoli nie przerwa skryptu
     except Exception:
@@ -446,13 +467,13 @@ def pokaz_pin(a):
     """--pokaz-pin: sol z --sol / --pico-id / pamieci skryptu (albo z Pico, gdy podano --ip), haslo bez echa. Nic nie zapisuje."""
     import getpass
     if a.sol and not re.fullmatch(r"[0-9a-fA-F]{32}", a.sol):
-        blad("--sol: oczekiwane 32 znaki hex (np. z LoRa SOL albo ze strony Pico)")
+        blad("--sol: oczekiwane 32 znaki hex (np. z komenda LoRa soli (nazwa z ustawien) albo ze strony Pico)")
     sol = a.sol.lower() if a.sol else (sol_pico(a.pico_id.lower()) if a.pico_id else None)
     if not sol and any(x == "--ip" or x.startswith("--ip=") for x in sys.argv):
-        sol, _ = pobierz_sol(a.ip)
+        sol, _ = pobierz_sol(a.ip, False)
     sol = sol or sol_dla(a.ip)
     if not sol:
-        blad("Brak soli hasla - podaj --sol XXXX albo --pico-id ID (sol: LoRa SOL albo strona Pico u gory)")
+        blad("Brak soli hasla - podaj --sol XXXX albo --pico-id ID (sol: komenda LoRa soli (nazwa z ustawien) albo strona Pico u gory)")
     haslo = getpass.getpass("Haslo strony Pico (nie bedzie widoczne ani zapisane): ").strip()
     if not haslo:
         blad("Puste haslo")
@@ -464,16 +485,23 @@ def pokaz_pin(a):
     print("(dziala tylko, gdy w czasie trybu awaryjnego Pico mialo to samo haslo strony; po zmianie hasla - stare haslo)")
 
 
-def pobierz_sol(ip):
-    """Sol hasla z Pico (GET /hello); None = Pico sprzed 0.40."""
+def pobierz_sol(ip, wymagane=True):
+    """Sol hasla z Pico (GET /hello); None = Pico sprzed 0.40 (albo, gdy wymagane=False, Pico nieosiagalne)."""
     try:
         r = requests.get(f"http://{ip}/hello", headers={"Connection": "close"}, timeout=10)
-    except Exception:
-        return None, None
+    except requests.exceptions.RequestException as e:      # od 1.09.p: wprost "nie odpowiada" zamiast mylacego "starszy program"
+        if not wymagane:
+            return None, None
+        blad(f"Pico {ip} nie odpowiada ({type(e).__name__}) - sprawdz adres IP i polaczenie z siecia Pico")
     if r.status_code == 404:
         return None, None
     if r.status_code in (403, 429):
         blad(f"Pico odmowilo dostepu: {r.text.strip()}")
+    if "sol=" not in r.text:                              # kazde Pico od 0.40 podaje sol= (starsze: 404 wyzej)
+        if not wymagane:
+            return None, None
+        blad(f"Pod adresem {ip} odpowiada urzadzenie, ktore nie jest Pico (HTTP {r.status_code}: "
+             f"{' '.join(r.text.split())[:60]!r}) - sprawdz adres IP")
     sol = re.search(r"sol=([0-9a-f]{32})", r.text)
     np_ = re.search(r"np=([0-9a-f]{32})", r.text)
     id_ = re.search(r"id=([0-9a-f]{12})", r.text)
@@ -528,6 +556,8 @@ def zaloguj_stare(ip, haslo):
         return None
     if r.status_code in (403, 429):
         blad(f"Pico odmowilo dostepu: {r.text.strip()}")
+    if r.status_code not in (200, 410):                  # od 1.09.p: 404/inne = pod tym adresem nie ma Pico
+        blad(f"Pod adresem {ip} odpowiada urzadzenie, ktore nie jest Pico (HTTP {r.status_code} na /hello i /auth) - sprawdz adres IP")
     sid = r.cookies.get("sid") or ""
     if re.fullmatch(r"[0-9a-f]{32}", sid):
         try:                                             # Pico 0.39 przyjmuje sesje w naglowku
@@ -646,7 +676,14 @@ def _moja_suma():
     m = re.search(rb'^_ZRODLO_SHA256 = ["\']([0-9a-f]{64})["\']', tresc, re.M)   # od 1.02.x: z tresci pliku (dziala niezaleznie od miejsca linii)
     if m:
         return m.group(1).decode()[:16]
+    tresc = re.sub(rb"^_SUMY_JEZYKOW = .*\n", b"", tresc, flags=re.M)   # od 1.09.t: suma bez linii sum obu jezykow
     return hashlib.sha256(tresc).hexdigest()[:16]
+
+
+def _ten_sam_w_innym_jezyku(suma_pico):
+    """Od 1.09.t: Pico ma ten sam skrypt, tylko w drugim jezyku (PL/EN z jednego zrodla) - nie podmieniam."""
+    return (_SUMY_JEZYKOW.get(JEZYK, "")[:16] == _moja_suma() and
+            any(v[:16] == suma_pico for k, v in _SUMY_JEZYKOW.items() if k != JEZYK))
 
 
 def sprawdz_wersje_pico(ip, token, _proba=0):
@@ -663,13 +700,14 @@ def sprawdz_wersje_pico(ip, token, _proba=0):
         return sprawdz_wersje_pico(ip, token, 1)
     if r.status_code in (403, 429):
         blad(f"Pico odmowilo dostepu: {r.text.strip()}")
-    if r.status_code == 503 and r.text.startswith("Trwa odbior"):
+    if r.status_code == 503 and r.text.startswith(("Trwa odbior", "Upload in progress")):
         blad("Pico przyjmuje jeszcze pakiet (" + r.text.strip() + ").\n"
              "        Jesli wysylanie przerwano (Ctrl+C), Pico zwolni sie najpozniej 3 min po ostatnim kawalku - wtedy uruchom ponownie.")
     import re
     m = re.search(r"wersja Pico ([^\s|]+)", r.text)
     if not m:
-        blad("Nie mozna ustalic wersji programu Pico (starsza wersja?) - nic nie wysylam.\n"
+        blad(f"Nie mozna ustalic wersji programu Pico (HTTP {r.status_code}: {' '.join(r.text.split())[:60]!r}) - nic nie wysylam.\n"
+             "        Sprawdz adres IP; jesli to na pewno Pico ze starszym programem:\n"
              "        Zaktualizuj Pico:  --pico-fw pico2w_flasher_meshtastic.ino.bin")
     if m.group(1) != WERSJA:
         aktualizuj_skrypt(ip, token, m.group(1))         # wraca tylko, gdy sie nie udalo
@@ -679,7 +717,7 @@ def sprawdz_wersje_pico(ip, token, _proba=0):
     ms = re.search(r"\| skrypt ([0-9a-f]{16})", r.text)      # od 0.89: suma wbudowanego skryptu
     if ms:
         moja = _moja_suma()
-        if moja != ms.group(1):
+        if moja != ms.group(1) and not _ten_sam_w_innym_jezyku(ms.group(1)):
             mp = re.search(r"wersja Pico [^\s|]+ popr\. (\w+)", r.text)   # od 1.00.i: litera poprawki Pico
             aktualizuj_skrypt(ip, token, m.group(1), zmieniony=True, poprawka=mp.group(1) if mp else "")   # wraca tylko, gdy sie nie udalo
             print(f"[UWAGA] Skrypt rozni sie od wbudowanego w Pico (suma {moja}, w Pico {ms.group(1)}) - kontynuuje, ale\n"
@@ -747,13 +785,61 @@ def python_dla_venv():
          "        skrypt sam go znajdzie.")
 
 
+def akt_dzis(katalog):
+    """od 1.08.w: czas ostatniej udanej aktualizacji, jesli byla w ciagu doby (inaczej None)."""
+    try:
+        with open(os.path.join(katalog, AKT_ZNACZNIK), encoding="ascii") as f:
+            t = float(f.read().strip() or 0)
+        return t if 0 <= time.time() - t < 86400 else None
+    except Exception:
+        return None
+
+
+def akt_zapisz(katalog):
+    try:
+        with open(os.path.join(katalog, AKT_ZNACZNIK), "w", encoding="ascii") as f:
+            f.write(str(int(time.time())))
+    except Exception:
+        pass
+
+
+def akt_pomin(katalog, pre):
+    """od 1.08.w: True = aktualizacja byla dzis - pomijamy (wymuszenie: --aktualizuj; --pre zawsze aktualizuje)."""
+    if pre or os.environ.get(ZNACZNIK_WYMUS_AKT) == "1":
+        return False
+    t = akt_dzis(katalog)
+    if t is None:
+        return False
+    print(f"Biblioteka meshtastic aktualizowana {time.strftime('%Y-%m-%d %H:%M', time.localtime(t))} - "
+          f"nastepna aktualizacja po 24 h (wymuszenie: --aktualizuj).")
+    return True
+
+
 def przygotuj_venv(katalog, aktualizuj=True, pre=False):
     """Tworzy venv (jesli go nie ma), instaluje/aktualizuje NAJNOWSZE meshtastic i uruchamia
     skrypt ponownie w tym srodowisku - protobufy zawsze zgodne z aktualnym firmware.
     Bez internetu: uzywa tego, co jest w venv, albo biezacego Pythona, jesli ma meshtastic."""
     import subprocess
-    if os.environ.get(ZNACZNIK_VENV) == "1":
-        return                                              # juz dzialamy w przygotowanym venv
+    if os.environ.get(ZNACZNIK_VENV) == "1":                # juz dzialamy w przygotowanym venv
+        if not (aktualizuj and os.environ.get(ZNACZNIK_BEZ_AKT) == "1"):
+            return
+        # od 1.08.r: venv uruchomiony wczesniej bez aktualizacji (brak requests) - teraz potrzebny meshtastic: aktualizacja tutaj
+        os.environ.pop(ZNACZNIK_BEZ_AKT, None)
+        if akt_pomin(katalog, pre):
+            return
+        if not jest_internet():
+            print("[UWAGA] Brak internetu - biblioteka meshtastic bez aktualizacji.")
+            return
+        print("Aktualizacja: pip, meshtastic[cli], pytap2, requests, pyyaml (najnowsze wersje"
+              + (", z testowymi --pre" if pre else "") + ")...")
+        pip = [sys.executable, "-m", "pip", "install", "--upgrade", "--quiet", "--disable-pip-version-check",
+               "--retries", "1", "--timeout", "15"]
+        if subprocess.call(pip + ["pip"]) != 0 or \
+           subprocess.call(pip + (["--pre"] if pre else []) + ["pytap2", "meshtastic[cli]", "requests", "pyyaml"]) != 0:
+            print("[UWAGA] Aktualizacja nie powiodla sie - uzywam wersji juz zainstalowanej.")
+        else:
+            akt_zapisz(katalog)
+        return
     py = os.path.join(katalog, "Scripts", "python.exe") if os.name == "nt" else os.path.join(katalog, "bin", "python3")
 
     def wersja_w(python):
@@ -762,6 +848,11 @@ def przygotuj_venv(katalog, aktualizuj=True, pre=False):
         return subprocess.run([python, "-c", "import importlib.metadata as m; import meshtastic.protobuf;"
                                "print(m.version('meshtastic'))"], capture_output=True, text=True).stdout.strip()
 
+    if aktualizuj and os.path.isfile(py) and akt_pomin(katalog, pre):   # od 1.08.w: najwyzej raz na dobe
+        aktualizuj = False
+        env_pomin = True
+    else:
+        env_pomin = False
     if aktualizuj and not jest_internet() and sys.stdin.isatty():
         print("[UWAGA] Brak internetu - potrzebny do pobrania najnowszej biblioteki meshtastic.")
         while not jest_internet():
@@ -807,12 +898,18 @@ def przygotuj_venv(katalog, aktualizuj=True, pre=False):
             if not wersja_w(py):
                 blad("Instalacja bibliotek nie powiodla sie. Podlacz internet i uruchom ponownie.")
             print("[UWAGA] Aktualizacja nie powiodla sie - uzywam wersji juz zainstalowanej.")
+        else:
+            akt_zapisz(katalog)
     wersja = wersja_w(py)
     if not wersja:
         blad(f"W {katalog} nie ma biblioteki meshtastic. Podlacz internet i uruchom ponownie.")
-    print(f"meshtastic {wersja} w {sciezka_pokaz(katalog)}{'' if aktualizuj else ' (bez aktualizacji)'}\n")
+    print(f"meshtastic {wersja} w {sciezka_pokaz(katalog)}{'' if aktualizuj else (' (aktualna - z dzisiejszej aktualizacji)' if env_pomin else ' (bez aktualizacji)')}\n")
     sys.stdout.flush()
     env = dict(os.environ, **{ZNACZNIK_VENV: "1", "PYTHONNOUSERSITE": "1"})
+    if aktualizuj or env_pomin:
+        env.pop(ZNACZNIK_BEZ_AKT, None)
+    else:
+        env[ZNACZNIK_BEZ_AKT] = "1"                         # pozniejsze przygotuj_venv(aktualizuj=True) zaktualizuje w venv
     env.pop("PYTHONPATH", None)                             # zadnych bibliotek spoza venv
     if os.name == "nt":                                     # Windows: execve nie zastepuje procesu (konsola by sie rozjechala)
         try:
@@ -827,7 +924,9 @@ def blad(msg):
     sys.exit(1)
 
 
-KAWALEK = 65536          # rozmiar kawalka = bufor Pico (64 KB)
+KAWALEK = 65536          # najwiekszy kawalek = bufor Pico (64 KB)
+KAWALEK_MAX_S = 60       # od 1.08: twardy limit czasu na caly kawalek (dane "kapiace" przez LTE nie wywoluja timeoutu requests)
+KAWALEK_MIN = 4096       # od 1.08: na slabym laczu (LTE) kawalek maleje do 4 KB - ponowienie traci mniej, Pico nie stoi dlugo na jednym zapytaniu
 PROBY = 10               # ile razy ponawiac jeden kawalek
 
 
@@ -836,6 +935,34 @@ def pasek(wyslano, razem, t0):
     kbs = wyslano / 1024 / max(time.time() - t0, 0.001)
     p = "#" * (proc // 4) + "." * (25 - proc // 4)
     print(f"\r      [{p}] {proc:3d}%  {wyslano // 1024}/{razem // 1024} KB  {kbs:.0f} KB/s ", end="", flush=True)
+
+
+class _KawalekZaDlugo(Exception):
+    pass
+
+
+def _post_z_limitem(url, limit_s, **kw):
+    """Od 1.08: POST z limitem na CALOSC (wysylka + odpowiedz). requests liczy timeout na pojedyncza operacje gniazda,
+    wiec przy laczu, ktore przepuszcza po kilka bajtow, czekalby bez konca. Po limicie zamyka polaczenie (sesja) i zglasza wyjatek."""
+    import threading
+    ses = requests.Session()
+    wyn = {}
+
+    def _rob():
+        try:
+            wyn["r"] = ses.post(url, **kw)
+        except Exception as e:                       # po zamknieciu sesji tez tu trafia - ignorowane, gdy minal limit
+            wyn["e"] = e
+    w = threading.Thread(target=_rob, daemon=True)
+    w.start()
+    w.join(limit_s)
+    if w.is_alive():
+        ses.close()
+        raise _KawalekZaDlugo(f"kawalek dluzej niz {limit_s} s")
+    ses.close()
+    if "e" in wyn:
+        raise wyn["e"]
+    return wyn["r"]
 
 
 def wyslij_kawalkami(baza, token, pakiet, crc, segmenty, cel=None, plytka=None, _od_nowa=0):
@@ -867,10 +994,16 @@ def wyslij_kawalkami(baza, token, pakiet, crc, segmenty, cel=None, plytka=None, 
         blad(f"Pico odmowilo przyjecia pakietu ({r.status_code}): {r.text}")
     global PAKIET_MIEJSCE
     PAKIET_MIEJSCE = r.headers.get("X-Miejsce", "")
+    # od 1.08.h: Pico przyjmuje kawalki szybciej na osobnym porcie (tresc czytana blokami, nie po bajcie jak WebServer).
+    # Brak naglowka (starsze Pico) albo port niedostepny (np. zapora VPN) - dotychczasowy /fw_chunk na porcie 80.
+    from urllib.parse import urlsplit as _us
+    _pd = r.headers.get("X-Port-Danych", "")
+    url_kaw = f"http://{_us(baza).hostname}:{_pd}/fw_chunk" if _pd.isdigit() else ""
     if PAKIET_MIEJSCE:
         print(f"      Zapis na: {PAKIET_MIEJSCE}", flush=True)
 
     poz, t0, ponowien = 0, time.time(), 0
+    kaw_rozm, szybkie = KAWALEK, 0                  # od 1.08: rozmiar kawalka dopasowany do lacza (Pico przyjmuje dowolny <= 64 KB)
     biezacy = -1                                    # indeks aktualnie wysylanego obrazu
     linia = {"pre": "", "h": 0}                     # biezacy wiersz: opis + liczba '#'
 
@@ -900,8 +1033,10 @@ def wyslij_kawalkami(baza, token, pakiet, crc, segmenty, cel=None, plytka=None, 
             biezacy = s_idx
             nowa_sekcja(s_idx)
             rysuj()
-        kaw = pakiet[poz:poz + KAWALEK]
+        kaw = pakiet[poz:poz + kaw_rozm]
+        tk = time.time()
         kcrc = zlib.crc32(kaw) & 0xFFFFFFFF
+        nagl_kaw = {**naglowki, "X-Offset": str(poz), "X-Chunk-CRC": f"{kcrc:08X}", "X-Chunk-SHA": hashlib.sha256(kaw).hexdigest()}
         granica = "----PicoFw" + os.urandom(8).hex()
         cialo = (f"--{granica}\r\n"
                  f'Content-Disposition: form-data; name="file"; filename="kawalek.bin"\r\n'
@@ -910,11 +1045,26 @@ def wyslij_kawalkami(baza, token, pakiet, crc, segmenty, cel=None, plytka=None, 
         ok = False
         for proba in range(1, PROBY + 1):
             try:
-                r = requests.post(f"{baza}/fw_chunk", data=cialo, timeout=(10, 30),
-                                  headers={**naglowki, "X-Offset": str(poz), "X-Chunk-CRC": f"{kcrc:08X}",
-                                           "X-Chunk-SHA": hashlib.sha256(kaw).hexdigest(),
-                                           "Content-Type": f"multipart/form-data; boundary={granica}"})
-            except requests.exceptions.RequestException as e:
+                r = None
+                if url_kaw:                                # od 1.08.h: surowe bajty na porcie danych
+                    try:
+                        r = _post_z_limitem(url_kaw, KAWALEK_MAX_S, data=bytes(kaw), timeout=(5, 30),
+                                            headers={**nagl_kaw, "Content-Type": "application/octet-stream"})
+                    except requests.exceptions.ConnectionError as e:
+                        if not (poz == 0 or "refused" in str(e).lower() or "10061" in str(e)):
+                            raise
+                        print(f"\n        port danych {url_kaw.split(':')[-1].split('/')[0]} niedostepny (zapora / VPN?) - "
+                              "dalej przez port 80 (wolniej)", flush=True)
+                        url_kaw = ""
+                if r is None:
+                    r = _post_z_limitem(f"{baza}/fw_chunk", KAWALEK_MAX_S, data=cialo, timeout=(10, 30),
+                                        headers={**nagl_kaw, "Content-Type": f"multipart/form-data; boundary={granica}"})
+            except (requests.exceptions.RequestException, _KawalekZaDlugo) as e:
+                if kaw_rozm > KAWALEK_MIN:                 # od 1.08: brak odpowiedzi - mniejszy kawalek przy ponowieniu
+                    kaw_rozm = max(KAWALEK_MIN, kaw_rozm // 4); szybkie = 0
+                    print(f"\n        slabe lacze - kawalki zmniejszone do {kaw_rozm // 1024} KB", flush=True)
+                    ponowien += 1
+                    break
                 czekaj = min(2 * proba, 10)
                 print(f"\n        ! brak odpowiedzi ({e.__class__.__name__}), "
                       f"proba {proba}/{PROBY}, ponawiam za {czekaj} s", flush=True)
@@ -922,7 +1072,14 @@ def wyslij_kawalkami(baza, token, pakiet, crc, segmenty, cel=None, plytka=None, 
                 time.sleep(czekaj)
                 continue
             if r.status_code == 200:                      # "OK <nastepny offset>"
-                poz = int(r.text.split()[1]); ok = True; break
+                poz = int(r.text.split()[1]); ok = True
+                dt_k = time.time() - tk
+                if dt_k > 12 and kaw_rozm > KAWALEK_MIN:   # od 1.08: wolno (< ok. 5 KB/s przy 64 KB) - mniejsze kawalki
+                    kaw_rozm = max(KAWALEK_MIN, kaw_rozm // 2); szybkie = 0
+                elif dt_k < 3 and kaw_rozm < KAWALEK:
+                    szybkie += 1
+                    if szybkie >= 3: kaw_rozm = min(KAWALEK, kaw_rozm * 2); szybkie = 0
+                break
             if r.status_code == 409 and r.text.startswith("NEXT"):
                 poz = int(r.text.split()[1]); ok = True; break   # Pico ma juz ten kawalek
             print(f"\n        ! {r.status_code} {r.text}, proba {proba}/{PROBY}", flush=True)
@@ -930,12 +1087,14 @@ def wyslij_kawalkami(baza, token, pakiet, crc, segmenty, cel=None, plytka=None, 
             if r.status_code == 401 and "fw_begin" in r.text and _od_nowa < 2:   # Pico przerwalo odbior (dluga cisza na lacze) - od poczatku
                 print(f"        Pico przerwalo odbior po dlugiej przerwie w lacznosci - wysylam od poczatku (proba {_od_nowa + 2}/3)", flush=True)
                 return wyslij_kawalkami(baza, token, pakiet, crc, segmenty, cel, plytka, _od_nowa + 1)
-            if r.status_code == 500 and "naprawiony" in r.text and _od_nowa < 2:   # Pico sformatowalo uszkodzony duzy FS - od poczatku
+            if r.status_code == 500 and ("naprawiony" in r.text or "repaired" in r.text) and _od_nowa < 2:   # Pico sformatowalo uszkodzony duzy FS - od poczatku
                 print(f"        Pico naprawilo pamiec (format duzego LittleFS) - wysylam od poczatku (proba {_od_nowa + 2}/3)", flush=True)
                 return wyslij_kawalkami(baza, token, pakiet, crc, segmenty, cel, plytka, _od_nowa + 1)
             if r.status_code in (401, 413, 500, 507):
                 blad("Blad, ktorego ponowienie nie naprawi - przerywam.")
             time.sleep(1)
+        if not ok and len(kaw) > kaw_rozm:            # od 1.08: kawalek zmniejszony w trakcie - ta sama pozycja, mniejszy kawalek
+            continue
         if not ok:
             print()
             blad(f"Kawalek @{poz} nie przeszedl po {PROBY} probach. Sprawdz 'Zdarzenia Pico'.")
@@ -1487,10 +1646,11 @@ def aktualizuj_pico(a):
         print(f"Obecna wersja Pico: {_WER_PRZED or '?'}")
     except requests.exceptions.RequestException:
         pass
-    # od 1.01.g: program nie moze zachodzic na maly LittleFS (ostatnie 64 KB obszaru programu: ustawienia, zdarzenia, kopia konfiguracji)
+    # od 1.01.g: program nie moze wyjsc poza swoj obszar. Do 1.06: ostatnie 64 KB obszaru programu to maly LittleFS (limit 974848 B);
+    # od 1.07: 3 partycje - obszar programu 1040384 B (limit z /info), za nim duzy LittleFS, ustawienia na osobnej partycji na koncu flasha
     lim = 974848
     try:
-        mi = re.search(r"program \d+ KB z (\d+) KB", requests.get(f"{baza}/info", headers={"X-Auth-Token": a.token}, timeout=15).text)
+        mi = re.search(r"program \d+ KB (?:z|of) (\d+) KB", requests.get(f"{baza}/info", headers={"X-Auth-Token": a.token}, timeout=15).text)
         if mi:
             lim = int(mi.group(1)) * 1024
     except requests.exceptions.RequestException:
@@ -1502,12 +1662,18 @@ def aktualizuj_pico(a):
         except ValueError:
             return (0, 0)
     _nowa, _stara = _wt(mw.group(1).decode()), _wt(globals().get("_WER_PRZED", "") or "")
+    if len(_stara) < 2:                                     # od 1.08.v: wersja nieodczytana (Pico sie restartuje / nie odpowiada) - nie zgadujemy
+        blad("Nie udalo sie odczytac wersji Pico (Pico nie odpowiada, restartuje sie albo jest zajete). "
+             "Sprawdz strone Pico i uruchom skrypt ponownie za chwile.")
     if _stara != (0, 0) and _stara < (1, 7) and _nowa > (1, 7):
-        blad(f"Pico ma wersje {_WER_PRZED}, a wgrywasz {mw.group(1).decode()}. Najpierw wgraj wersje posrednia 1.07.a "
+        blad(f"Pico ma wersje {_WER_PRZED}, a wgrywasz {mw.group(1).decode()}. Najpierw wgraj wersje posrednia 1.07 (np. 1.07.c) "
              "(zmienia podzial flasha i przenosi ustawienia), dopiero potem nowsza - inaczej ustawienia Pico przepadna.")
     if lim <= 974848 and len(obraz) > 974848:
         blad(f"Program ma {len(obraz)} B, a Pico ma jeszcze stary podzial flasha (limit 974848 B) - nadpisalby ustawienia. "
-             "Najpierw wgraj wersje 1.07.a (podzial na 3 partycje), potem ten program.")
+             "Najpierw wgraj wersje 1.07 (np. 1.07.c - podzial na 3 partycje), potem ten program.")
+    if len(obraz) > lim and lim > 974848:               # od 1.08.zc: 3 partycje (od 1.07) - za programem jest duzy LittleFS; za duzy program = odmowa
+        blad(f"Program ma {len(obraz)} B, a obszar programu Pico to {lim} B (o {len(obraz) - lim} B za duzo) - nic nie wyslano. "
+             "Program trzeba odchudzic.")
     if len(obraz) > lim:
         print(kol(f"[UWAGA] Program ma {len(obraz)} B, a miejsce przed malym LittleFS to {lim} B (o {len(obraz) - lim} B za duzo).", "cz"))
         print(kol("        Pico wylaczy maly LittleFS - ustawienia i zdarzenia przejda do duzego LittleFS (kopia ustawien jest tam), ale\n"
@@ -1515,9 +1681,9 @@ def aktualizuj_pico(a):
         if not sys.stdin.isatty() or input("  Na pewno wgrac? [t/N]: ").strip().lower() not in ("t", "tak", "y"):
             blad("Przerwane - program za duzy, nic nie wyslano.")
     elif lim - len(obraz) < 30 * 1024:
-        print(f"[UWAGA] Maly zapas miejsca na program: {(lim - len(obraz)) // 1024} KB do malego LittleFS (limit {lim} B).")
+        print(f"[UWAGA] Maly zapas miejsca na program: {(lim - len(obraz)) // 1024} KB do konca obszaru programu (limit {lim} B).")
     else:
-        print(f"Rozmiar programu: {len(obraz)} B, zapas do malego LittleFS {(lim - len(obraz)) // 1024} KB.")
+        print(f"Rozmiar programu: {len(obraz)} B, zapas do konca obszaru programu {(lim - len(obraz)) // 1024} KB.")
     print(f"Aktualizacja Pico: {os.path.basename(a.pico_fw)} ({len(obraz)} B)")
     print("UWAGA: pakiet ESP32-S3 zapisany na Pico zostanie usuniety, LittleFS sformatowany (ustawienia zostaja).")
     crc = zlib.crc32(obraz) & 0xFFFFFFFF
@@ -1568,7 +1734,7 @@ def sprawdz_kompilacje(a, baza, bld, wer, st=None):
             ms = re.search(r"\| skrypt ([0-9a-f]{16})", st)
             if ms:
                 moja = _moja_suma()
-                if moja != ms.group(1):
+                if moja != ms.group(1) and not _ten_sam_w_innym_jezyku(ms.group(1)):
                     mp = re.search(r"wersja Pico [^\s|]+ popr\. (\w+)", st)
                     aktualizuj_skrypt(baza.split("://", 1)[-1], a.token, wer, uruchom=False, zmieniony=True,
                                       poprawka=mp.group(1) if mp else "")
@@ -1745,8 +1911,8 @@ def przygotuj_serwer(a):
     if "pelna" in wpisy and not (a.firmware and os.path.basename(a.firmware).endswith(".factory.bin")):
         try:
             with open(os.path.join(folder, wpisy["pelna"][1]), "rb") as fh:
-                d = fh.read(12 + 64 * 8)
-            if any(struct.unpack_from("<I", d, 12 + 64 * i)[0] == CFGX_OFFSET for i in range(d[5])):
+                d = fh.read(16 + 64 * 8)                  # od 1.08.r: naglowek "<4sBBHII" ma 16 B (bylo 12)
+            if any(struct.unpack_from("<I", d, 16 + 64 * i)[0] == CFGX_OFFSET for i in range(d[5])):
                 del wpisy["pelna"]
                 print("[UWAGA] pelna.mtpk ma konfiguracje zaszyfrowana starym piaskiem - usunieta z mtnod.txt."
                       " Przygotuj ja ponownie (-f ...factory.bin -c ...).")
@@ -1839,8 +2005,15 @@ def mail_logi(a):
 
 
 def pobierz_logi(a):
-    """Pobiera 3 logi z Pico (bez sprawdzania wersji - logi przydaja sie tez przy niezgodnosci)."""
-    import urllib.request
+    """Pobiera 3 logi z Pico (bez sprawdzania wersji - logi przydaja sie tez przy niezgodnosci).
+    Od 1.08.q przez requests (jak reszta skryptu): podpis przy kazdym zadaniu, a przy 503 "Pico zajete" (np. wysylka maila)
+    skrypt czeka i ponawia zamiast konczyc bledem."""
+    def _pobierz(sciezka, czas):
+        r = requests.get(f"http://{a.ip}{sciezka}", headers={"X-Auth-Token": a.token}, timeout=czas)
+        if r.status_code >= 400:
+            e = RuntimeError(f"HTTP {r.status_code}"); e.code = r.status_code
+            raise e
+        return r
     folder = a.logi or time.strftime("logi_pico_%Y%m%d_%H%M")
     os.makedirs(folder, exist_ok=True)
     pelny = getattr(a, "full_logi", None) is not None
@@ -1857,10 +2030,8 @@ def pobierz_logi(a):
     for sciezka, nazwa, opis in pliki:
         cel = os.path.join(folder, nazwa)
         try:
-            req = urllib.request.Request(f"http://{a.ip}{sciezka}", headers=podpisz("GET", sciezka, None, {"X-Auth-Token": a.token}))
-            with urllib.request.urlopen(req, timeout=120) as r:
-                dane = r.read()
-                kod_http, luka = r.status, r.headers.get("X-Log-Luka")
+            r = _pobierz(sciezka, 120)
+            dane, kod_http, luka = r.content, r.status_code, r.headers.get("X-Log-Luka")
             if kod_http == 204:                           # od 1.06: nic nowego od ostatniego --logi
                 print(f"  {opis:18s} brak nowych wpisow od ostatniego pobrania (caly log: --full-logi)")
                 continue
@@ -1869,9 +2040,7 @@ def pobierz_logi(a):
             sciezka = sciezka.split("?")[0]
             if sciezka.endswith("_gz") and not dane:      # zapis do flasha wylaczony - log wezla z RAM
                 sciezka = "/download"
-                req = urllib.request.Request(f"http://{a.ip}{sciezka}", headers=podpisz("GET", sciezka, None, {"X-Auth-Token": a.token}))
-                with urllib.request.urlopen(req, timeout=60) as r:
-                    dane = r.read()
+                dane = _pobierz(sciezka, 60).content
             n = len(dane)
             if sciezka.endswith("_gz"):                   # logi z flash: kolejne czlony gzip -> jeden plik .txt
                 import zlib
@@ -1916,9 +2085,9 @@ USTAWIENIA = {
     "POWMAN_CZUWANIE": ("pm_czuw", "POWMAN czuwanie po pobudce (min)"),
     "NAPIECIE_KOREKTA": ("v_kor", "korekta pomiaru napiecia VSYS (V, -1.00 do 1.00)"),
     "NAPIECIE_PROG": ("v_prog", "prog ostrzezenia o niskim napieciu (V, 0 = wylaczony)"),
-    "TRYB_SIECI": ("net_mode", "tryb sieci: wifi / eth (W5500) / oba / brak (tylko LoRa)"),
+    "TRYB_SIECI": ("net_mode", "tryb sieci: wifi / eth (Ethernet) / oba / brak (tylko LoRa)"),
     "IPW": ("ipw", "staly adres Wi-Fi: ip/maska,brama[,dns], np. 192.168.1.40/24,192.168.1.1; - = DHCP"),
-    "IPE": ("ipe", "staly adres Ethernet W5500, format jak IPW; - = DHCP"),
+    "IPE": ("ipe", "staly adres Ethernet, format jak IPW; - = DHCP"),
     "PORT_WEZLA": ("port_wezla", "port TCP 4403 do wezla (aplikacja / --host / VCOM, siec lokalna): 0 = wylaczony, 30m / 2h / 1d, max 7d"),
     "IP_DOZWOLONE": ("ip_allow", "dozwolone IP w trybie STA, np. 192.168.1.98,192.168.1.* (puste = wszystkie)"),
     "INTERNET_TEST": ("net_test", "nazwa do sprawdzania internetu po bledzie uslugi, np. google.com (puste = wylaczone)"),
@@ -1927,7 +2096,7 @@ USTAWIENIA = {
     "KOMENDA_WLACZ": ("cmd_on", "komenda: wlacz Wi-Fi"), "KOMENDA_USPIJ": ("cmd_sleep", "komenda: uspij (Wi-Fi off)"),
     "KOMENDA_AP_WLACZ": ("cmd_ap_on", "komenda: staly AP wlacz"), "KOMENDA_AP_WYLACZ": ("cmd_ap_off", "komenda: staly AP wylacz"),
     "KOMENDA_TEMP": ("cmd_temp", "komenda: temperatura"),
-    "MODUL_ETH": ("eth_mod", "modul Ethernet: W5500 (mini, SPI1 GP8-13) / W5100S (HAT, SPI0 GP16-21)"),
+    "MODUL_ETH": ("eth_mod", "modul Ethernet: W5500 (mini, SPI1 GP8-13) / W5100S (HAT, SPI0 GP16-21, szybki) / W5100S_AWARYJNY (HAT, bajt po bajcie)"),
     "ETH_INT": ("eth_int", "Ethernet: przerwanie z pinu INT modulu TAK / NIE (NIE = odpytywanie modulu z timera)"),
     "DEBUG_LOG_AUTO": ("log_api_auto", "security.debug_log_api_auto_enabled: TAK / NIE"),
     "ZASOBY_LORA": ("zas_lora", "ostrzezenia zasobow przez LoRa: TAK / NIE"),
@@ -1958,7 +2127,20 @@ USTAWIENIA = {
     "MAIL_KOMPLET": ("mail_okres", "komplet logow mailem: 7 = po restarcie wezla i co tydzien, 1 = i codziennie, 0 = tylko po restarcie wezla, -2 = bez kompletow, tylko nowe logi (po 1/3 miejsca i przed rotacja), -1 = automatycznie nic (tylko --logi-mail, LoRa WYSLIJ_LOGI, przycisk)"),
     "HOP": ("hop", "hop limit odpowiedzi LoRa Pico (0-7, domyslnie 3)"),
     "STRONA": ("strona", "strona WWW w przegladarce: WL / WYL (skrypt dziala zawsze)"),
+    "BLOKADA": ("blok", "blokada konfiguracji wezla: WL / WYL (WL = zmiany poza Pico cofane do kopii A; wlacza kopie ustawien)"),
+    "BLOKADA_CO": ("blok_min", "blokada: sprawdzanie ustawien wezla co ... min (10-1440, domyslnie 60)"),
+    "BLOKADA_PROBY": ("blok_proby", "blokada: po ilu zlych kodach LoRa pauza 24 h (1-10, domyslnie 3)"),
+    "RUCH_TRYB": ("ruch_tryb", "Ruch MQTT: tryb filtra SCISLY (tylko dopuszczone linie + probka co 200.) / LUZNY (wszystko poza pomijanymi)"),
+    "RUCH_PRZEPUSC": ("ruch_przepusc", "Ruch MQTT: dopuszczone linie, fragmenty po ; (puste = lista domyslna; maja pierwszenstwo)"),
+    "RUCH_FILTR": ("ruch_filtr", "Ruch MQTT: pomijane linie, fragmenty po ; (puste = lista domyslna, - = nic nie pomijaj)"),
+    "AP_KANAL": ("ap_kanal", "kanal AP Wi-Fi 1-13 (domyslnie 1; przy STA AP pracuje na kanale tamtej sieci)"),
 }
+
+
+
+
+def _kn(k):
+    return k
 
 
 def ustawienie_z_tekstu(t):
@@ -2021,16 +2203,17 @@ def ustawienie_z_tekstu(t):
                 if not x:
                     continue
                 if len(x) > 8 or any(c not in "0123456789abcdef" for c in x):
-                    blad(f"FILTR_NODE: zly identyfikator '{x}' (hex, np. !ed819a48)")
+                    blad(f"FILTR_NODE: zly identyfikator '{x}' (hex, np. !a1b2c3d4)")
                 if x.zfill(8) not in ids:
                     ids.append(x.zfill(8))
             if len(ids) < 2 or len(ids) > 10:
                 blad("FILTR_NODE: podaj 2-10 wezlow albo * = wszyscy")
             w = ",".join(ids)
     elif klucz == "MODUL_ETH":
-        m = {"W5500": "0", "MINI": "0", "0": "0", "W5100S": "1", "W5100": "1", "HAT": "1", "1": "1"}
+        m = {"W5500": "0", "MINI": "0", "0": "0", "W5100S": "1", "W5100": "1", "HAT": "1", "1": "1",
+             "W5100S_AWARYJNY": "2", "AWARYJNY": "2", "2": "2"}         # od 1.08.p: 2 = W5100S bajt po bajcie
         if w.upper() not in m:
-            blad("MODUL_ETH: podaj W5500 albo W5100S")
+            blad("MODUL_ETH: podaj W5500, W5100S albo W5100S_AWARYJNY")
         w = m[w.upper()]
     elif klucz == "FILTR_LOGOW":
         if len(w) > 200 or w.startswith("=") or any(ord(c) < 32 for c in w):
@@ -2055,8 +2238,8 @@ def ustawienie_z_tekstu(t):
             blad("TERM_BRAK: WYL albo ZAL")
         w = "1" if w.upper() == "ZAL" else "0"
     elif klucz == "MAIL_KOMPLET":
-        if w not in ("0", "1", "7", "-1"):
-            blad("MAIL_KOMPLET: 7 (co tydzien), 1 (codziennie), 0 (tylko po restarcie wezla) albo -1 (tylko na zadanie)")
+        if w not in ("0", "1", "7", "-1", "-2"):           # od 1.08.q: -2 (tylko nowe logi) jak w opisie
+            blad("MAIL_KOMPLET: 7 (co tydzien), 1 (codziennie), 0 (tylko po restarcie wezla), -2 (bez kompletow, tylko nowe logi) albo -1 (tylko na zadanie)")
     elif klucz in ("MAIL_SERWER", "MAIL_LOGIN", "MAIL_HASLO", "MAIL_DO"):
         if len(w) > (150 if klucz == "MAIL_DO" else 100) or w.startswith("=") or any(ord(c) < 32 for c in w):
             blad(f"{klucz}: za dlugie albo znaki sterujace")
@@ -2077,12 +2260,35 @@ def ustawienie_z_tekstu(t):
         if w.upper() not in m:
             blad(f"{klucz}: podaj " + ("WL albo WYL" if klucz == "STRONA" else "TAK albo NIE"))
         w = m[w.upper()]
+    elif klucz == "BLOKADA":                            # od 1.08.y
+        m = {"WL": "1", "TAK": "1", "1": "1", "WYL": "0", "NIE": "0", "0": "0"}
+        if w.upper() not in m:
+            blad("BLOKADA: podaj WL albo WYL")
+        w = m[w.upper()]
+    elif klucz == "RUCH_TRYB":                          # od 1.08.zb
+        m = {"SCISLY": "1", "1": "1", "LUZNY": "0", "0": "0"}
+        if w.upper() not in m:
+            blad("RUCH_TRYB: podaj SCISLY albo LUZNY")
+        w = m[w.upper()]
+    elif klucz in ("RUCH_PRZEPUSC", "RUCH_FILTR"):     # od 1.08.zb
+        if len(w) > 500:
+            blad(f"{klucz}: najwyzej 500 znakow")
+    elif klucz == "AP_KANAL":                           # od 1.08.zb
+        if not (w.isdigit() and 1 <= int(w) <= 13):
+            blad("AP_KANAL: podaj 1-13")
+    elif klucz in ("BLOKADA_CO", "BLOKADA_PROBY"):
+        lo, hi = (10, 1440) if klucz == "BLOKADA_CO" else (1, 10)
+        if not (w.isdigit() and lo <= int(w) <= hi):
+            blad(f"{klucz}: podaj {lo}-{hi}")
     elif klucz == "HOP":
         if not (w.isdigit() and 0 <= int(w) <= 7):
             blad("HOP: podaj 0-7")
     elif klucz.startswith("KOMENDA_"):
         w = w.upper()
     return klucz, pole, w
+
+
+_SLOWNIE = {"RUCH_TRYB": {"1": "SCISLY", "0": "LUZNY"}, "BLOKADA": {"1": "WL", "0": "WYL"}}   # od 1.08.zc: zapis 0/1, dla czlowieka slowa
 
 
 def ustawienia_pico(a):
@@ -2095,7 +2301,7 @@ def ustawienia_pico(a):
         dane = {pole: w for _, pole, w in zmiany}
         print("Zmiana ustawien Pico:")
         for k, pole, w in zmiany:
-            pokaz = "(ukryte)" if k.endswith("_PWD") else (w if w != "" else "(puste)")
+            pokaz = "(ukryte)" if k.endswith("_PWD") else (_SLOWNIE[k].get(w, w) if k in _SLOWNIE else w) if w != "" else "(puste)"   # od 1.08.zc: slownie dla czlowieka
             print(f"  {k:18s} = {pokaz}")
         try:
             r = requests.post(f"{baza}/settings", headers=nagl, data=dane, timeout=15)
@@ -2124,7 +2330,7 @@ def ustawienia_pico(a):
         elif k == "BRAK_ODPOWIEDZI" and w == "0":
             w = "0 (wylaczone)"
         elif k == "MODUL_ETH":
-            w = "W5100S (HAT)" if w == "1" else "W5500 (mini)"
+            w = {"1": "W5100S (HAT, szybki)", "2": "W5100S_AWARYJNY (HAT, bajt po bajcie)"}.get(w, "W5500 (mini)")
         elif k == "TERM_BRAK":
             w = "ZAL" if w == "1" else "WYL"
         elif k == "ZEW_FLASH_SPI":
@@ -2135,7 +2341,9 @@ def ustawienia_pico(a):
             w = "TAK" if w == "1" else "NIE"
         elif k == "STRONA":
             w = "WL" if w == "1" else "WYL"
-        print(f"  {k:18s} {w or '(puste)':30s} {opis}")
+        elif k in _SLOWNIE:                              # od 1.08.zc
+            w = _SLOWNIE[k].get(w, w)
+        print(f"  {_kn(k):18s} {w or '(puste)':30s} {opis}")
     print("\nZmiana: --ustaw KLUCZ=WARTOSC (mozna kilka razy w jednym poleceniu)")
 
 
@@ -2177,7 +2385,7 @@ def main():
                          "liczony lokalnie z hasla strony i soli (--sol, --pico-id albo zapamietana), bez wysylania czegokolwiek")
     ap.add_argument("--pico-id", metavar="ID", help="identyfikator Pico (12 znakow) - sol z pamieci skryptu, bez polaczenia z Pico")
     ap.add_argument("--sol", help="sol hasla Pico (32 znaki hex) do --przygotuj-serwer bez polaczenia z Pico; "
-                                  "odczyt: strona Pico (u gory), LoRa SOL albo --pokaz-ustawienia")
+                                  "odczyt: strona Pico (u gory), komenda LoRa soli (nazwa z ustawien) albo --pokaz-ustawienia")
     ap.add_argument("--ustaw", action="append", metavar="KLUCZ=WARTOSC",
                     help="zmien ustawienie Pico (mozna kilka razy), np. --ustaw BRAK_ODPOWIEDZI=30; lista kluczy: --przyklady")
     ap.add_argument("--test-zew-flash", action="store_true",
@@ -2240,10 +2448,14 @@ def main():
                     help="instaluj takze wersje testowe meshtastic (alpha/beta) - dla firmware alpha/beta")
     ap.add_argument("--bez-aktualizacji", "--no-update", "--no_update", action="store_true",
                     help="nie aktualizuj meshtastic (np. bez internetu) - uzyj tego, co jest w venv")
+    ap.add_argument("--aktualizuj", "--update-libs", action="store_true",
+                    help="wymus aktualizacje bibliotek teraz (domyslnie najwyzej raz na dobe)")
     if len(sys.argv) == 1:
         ap.print_help()
         return
     a = ap.parse_args()
+    if a.aktualizuj:                                   # od 1.08.w: przekazywane tez do procesu w venv
+        os.environ[ZNACZNIK_WYMUS_AKT] = "1"
     if a.full_logi is not None and a.logi is None:     # od 1.06: --full-logi = --logi z calym logiem wezla
         a.logi = a.full_logi
     kolory_wlacz(not a.bez_kolorow)
@@ -2268,13 +2480,13 @@ def main():
         a.haslo_domyslne = haslo == DEFAULT_TOKEN
         zapewnij_requests(a)
         if a.sol and not re.fullmatch(r"[0-9a-fA-F]{32}", a.sol):
-            blad("--sol: oczekiwane 32 znaki hex (np. z LoRa SOL albo ze strony Pico)")
+            blad("--sol: oczekiwane 32 znaki hex (np. z komenda LoRa soli (nazwa z ustawien) albo ze strony Pico)")
         ip_podane = any(x == "--ip" or x.startswith("--ip=") for x in sys.argv)
         if a.pico_id and not re.fullmatch(r"[0-9a-fA-F]{12}", a.pico_id):
-            blad("--pico-id: identyfikator Pico to 12 znakow hex (strona Pico u gory, LoRa SOL)")
+            blad("--pico-id: identyfikator Pico to 12 znakow hex (strona Pico u gory, komenda LoRa soli (nazwa z ustawien))")
         sol = None
         if ip_podane or not (a.sol or a.pico_id):            # samo --sol / --pico-id: bez kontaktu z Pico
-            sol, _ = pobierz_sol(a.ip)                    # Pico osiagalne -> jego sol jest najpewniejsza
+            sol, _ = pobierz_sol(a.ip, False)             # Pico osiagalne -> jego sol jest najpewniejsza
         if sol and a.sol and a.sol.lower() != sol:
             print(f"[UWAGA] --sol rozni sie od soli w Pico {a.ip} - uzywam soli z Pico (haslo zmienione?)")
         if sol and a.pico_id and id_dla(a.ip) != a.pico_id.lower():
@@ -2284,7 +2496,7 @@ def main():
         if not sol:
             znane = ", ".join(_sesje().get("_sol", {})) or "brak"
             blad(f"Brak soli hasla{' dla Pico ' + a.pico_id if a.pico_id else ''}. Znane Pico: {znane}. "
-                 "Podaj --pico-id ID albo --sol XXXX (LoRa: SOL, albo strona Pico u gory po zalogowaniu).")
+                 "Podaj --pico-id ID albo --sol XXXX (komenda LoRa soli, albo strona Pico u gory po zalogowaniu).")
         a.token = skrot_hasla(haslo, sol).hex()           # Pico od 0.40 sprawdza podpis skrotem hasla
         if ip_podane or not (a.sol or a.pico_id):
             zapamietaj_sesje(a.ip, sesja_dla(a.ip) or "", sol)
@@ -2331,8 +2543,8 @@ def main():
         pr = {k: "1" for k, w in (("wymus", a.wymus), ("pewna", a.pewna)) if w}
         r = _post(a, "/kopia_przywroc", pr or None)
         if r.status_code != 200:
-            blad(r.text.replace("Odmowa: ", "") + ("\n        Kopia z innego modelu plytki albo innej wersji: dodaj --wymus, jesli na pewno pasuje."
-                                                    if "innego modelu" in r.text or "wersji" in r.text else ""))
+            blad(r.text.replace("Odmowa: ", "").replace("Refused: ", "") + ("\n        Kopia z innego modelu plytki albo innej wersji: dodaj --wymus, jesli na pewno pasuje."
+                                                    if any(x in r.text for x in ("innego modelu", "wersji", "another board model", "version")) else ""))
         print("Pico: " + r.text)
         return
 
@@ -2664,7 +2876,7 @@ def wersje(a):
 def oznacz_pewny(a):
     r = _post(a, "/pakiet_akcja", {"kt": a.oznacz_pewny, "co": "pewny", **({"wymus": "1"} if a.wymus else {})})
     if r.status_code == 428:
-        blad(r.text.replace("Odmowa: ", "") + "\n        Jesli ten pakiet dziala na wezle, dodaj --wymus "
+        blad(r.text.replace("Odmowa: ", "").replace("Refused: ", "") + "\n        Jesli ten pakiet dziala na wezle, dodaj --wymus "
              "(Pico sprawdzi wersje i plytke wezla).")
     if r.status_code != 200:
         blad(r.text)

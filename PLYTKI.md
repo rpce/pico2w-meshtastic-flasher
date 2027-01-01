@@ -1,5 +1,9 @@
 # Płytki ESP32-S3 – które pasują do Pico2W flashera
 
+[English](BOARDS.md) · wersja 1.10
+
+> **Przetestowane na sprzęcie: Seeed XIAO ESP32-S3 i Heltec WiFi LoRa 32 V4.3.** Pozostałe płytki z grupy „pasuje” powinny działać według opisu w firmware Meshtastic (ten sam VID i PID), ale nie były sprawdzane. **Nie pasują** płytki z własnym portem szeregowym (osobny układ USB-UART). Kabel USB między Pico a węzłem – jak najkrótszy. Przetestowany rozdzielacz USB-C z zasilaniem PD (oba warianty: USB-C i USB-A) – zdjęcia w README.
+
 Pico2W flasher obsługuje węzły Meshtastic na **ESP32-S3 z natywnym USB** (wbudowany w układ blok USB-Serial/JTAG).
 Pico łączy się z węzłem jako host USB i korzysta z tego bloku do odbioru logów, resetu, wejścia w bootloader
 i wgrywania firmware.
@@ -20,6 +24,8 @@ pojawi się linia:
 - `VID=303A PID=1001` – natywne USB-Serial/JTAG ESP32-S3: **pasuje**.
 - `VID=10C4` (CP210x), `VID=1A86` (CH340/CH9102), `VID=0403` (FTDI) – mostek USB-UART: **nie pasuje**.
 - `VID=303A` z innym PID – natywne USB w trybie USB-OTG (TinyUSB w ESP32): **do sprawdzenia**.
+
+Uwaga: ESP32-C3 i C6 też zgłaszają się jako `303A:1001`. Pico rozpoznaje układ po odpowiedzi bootloadera i odmawia wgrywania na inny niż ESP32-S3 (komunikat w zdarzeniach).
 
 **2. Na komputerze.** W Menedżerze urządzeń Windows (właściwości portu COM → Szczegóły → Identyfikatory sprzętu)
 albo poleceniem `lsusb` w Linuksie widać ten sam VID i PID.
@@ -48,7 +54,7 @@ Ostateczne potwierdzenie to test z punktu 1.
 | Płytka | Wynik |
 |---|---|
 | Seeed XIAO ESP32-S3 | działa (VID 303A PID 1001) |
-| Heltec WiFi LoRa 32 V4 | działa (VID 303A PID 1001) |
+| Heltec WiFi LoRa 32 V4 (V4.3) | działa (VID 303A PID 1001) |
 
 ### Pasuje (natywne USB-Serial/JTAG)
 

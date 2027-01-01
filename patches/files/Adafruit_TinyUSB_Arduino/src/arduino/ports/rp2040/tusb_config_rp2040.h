@@ -137,12 +137,19 @@ extern "C" {
 // max device support (excluding hub device): 1 hub typically has 4 ports
 #define CFG_TUH_DEVICE_MAX (3 * CFG_TUH_HUB + 1)
 
-// PATCH (Pico2W flasher 1.05.c): w trybie hosta (USE_TINYUSB_HOST - flasher) tylko CDC + mostki + hub; MIDI/MSC/HID wylaczone
-// (ok. 3 KB flash, 1-2 KB RAM). Inne szkice (tryb urzadzenia, np. klawiatura HID) - bez zmian, wartosci oryginalne.
+// PATCH (Pico2W flasher 1.05.c): w trybie hosta (USE_TINYUSB_HOST) CDC + mostki + hub; MIDI/MSC wylaczone (mniej flash/RAM).
+// HID hosta (od 24.12.2026) zalezy od podzialu flasha (FS_KONIEC z platform.local.txt = build.fs_end opcji Flash Size):
+//  - podzial flashera (FS_KONIEC 272490496, "Sketch: 1MB, FS: 2.875MB, cfg: 128KB") -> HID 0, flasher bez zmian (oszczedza RAM);
+//  - kazdy inny host (np. rejestrator FNAC-28, miernik = urzadzenie HID) -> HID 2.
+// Inne szkice (tryb urzadzenia, np. klawiatura HID) - bez zmian, wartosci oryginalne.
 #ifdef USE_TINYUSB_HOST
 #define CFG_TUH_MIDI 0
 #define CFG_TUH_MSC 0
+#if defined(FS_KONIEC) && (FS_KONIEC == 272490496)
 #define CFG_TUH_HID 0
+#else
+#define CFG_TUH_HID 2
+#endif
 #else
 // enable MIDI Host
 #define CFG_TUH_MIDI 1

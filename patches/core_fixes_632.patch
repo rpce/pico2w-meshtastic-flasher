@@ -1,6 +1,6 @@
 diff -ruN a/Adafruit_TinyUSB_Arduino/src/arduino/cdc/Adafruit_USBH_CDC.cpp b/Adafruit_TinyUSB_Arduino/src/arduino/cdc/Adafruit_USBH_CDC.cpp
---- a/Adafruit_TinyUSB_Arduino/src/arduino/cdc/Adafruit_USBH_CDC.cpp	2026-12-22 23:56:59.423560616 +0100
-+++ b/Adafruit_TinyUSB_Arduino/src/arduino/cdc/Adafruit_USBH_CDC.cpp	2026-12-22 23:57:05.064692143 +0100
+--- a/Adafruit_TinyUSB_Arduino/src/arduino/cdc/Adafruit_USBH_CDC.cpp	2026-12-28 21:31:14.113967833 +0100
++++ b/Adafruit_TinyUSB_Arduino/src/arduino/cdc/Adafruit_USBH_CDC.cpp	2026-12-28 21:31:14.102823180 +0100
 @@ -29,7 +29,8 @@
  
  #include "tusb_option.h"
@@ -12,23 +12,30 @@ diff -ruN a/Adafruit_TinyUSB_Arduino/src/arduino/cdc/Adafruit_USBH_CDC.cpp b/Ada
  #include "tusb.h"
  
 diff -ruN a/Adafruit_TinyUSB_Arduino/src/arduino/ports/rp2040/tusb_config_rp2040.h b/Adafruit_TinyUSB_Arduino/src/arduino/ports/rp2040/tusb_config_rp2040.h
---- a/Adafruit_TinyUSB_Arduino/src/arduino/ports/rp2040/tusb_config_rp2040.h	2026-12-22 23:56:59.423666586 +0100
-+++ b/Adafruit_TinyUSB_Arduino/src/arduino/ports/rp2040/tusb_config_rp2040.h	2026-12-22 23:57:05.064270083 +0100
-@@ -137,6 +137,13 @@
+--- a/Adafruit_TinyUSB_Arduino/src/arduino/ports/rp2040/tusb_config_rp2040.h	2026-12-28 21:31:14.114457069 +0100
++++ b/Adafruit_TinyUSB_Arduino/src/arduino/ports/rp2040/tusb_config_rp2040.h	2026-12-28 21:31:14.102802739 +0100
+@@ -137,6 +137,20 @@
  // max device support (excluding hub device): 1 hub typically has 4 ports
  #define CFG_TUH_DEVICE_MAX (3 * CFG_TUH_HUB + 1)
  
-+// PATCH (Pico2W flasher 1.05.c): w trybie hosta (USE_TINYUSB_HOST - flasher) tylko CDC + mostki + hub; MIDI/MSC/HID wylaczone
-+// (ok. 3 KB flash, 1-2 KB RAM). Inne szkice (tryb urzadzenia, np. klawiatura HID) - bez zmian, wartosci oryginalne.
++// PATCH (Pico2W flasher 1.05.c): w trybie hosta (USE_TINYUSB_HOST) CDC + mostki + hub; MIDI/MSC wylaczone (mniej flash/RAM).
++// HID hosta (od 24.12.2026) zalezy od podzialu flasha (FS_KONIEC z platform.local.txt = build.fs_end opcji Flash Size):
++//  - podzial flashera (FS_KONIEC 272490496, "Sketch: 1MB, FS: 2.875MB, cfg: 128KB") -> HID 0, flasher bez zmian (oszczedza RAM);
++//  - kazdy inny host (np. rejestrator FNAC-28, miernik = urzadzenie HID) -> HID 2.
++// Inne szkice (tryb urzadzenia, np. klawiatura HID) - bez zmian, wartosci oryginalne.
 +#ifdef USE_TINYUSB_HOST
 +#define CFG_TUH_MIDI 0
 +#define CFG_TUH_MSC 0
++#if defined(FS_KONIEC) && (FS_KONIEC == 272490496)
 +#define CFG_TUH_HID 0
++#else
++#define CFG_TUH_HID 2
++#endif
 +#else
  // enable MIDI Host
  #define CFG_TUH_MIDI 1
  
-@@ -149,6 +156,7 @@
+@@ -149,6 +163,7 @@
  // Number of HIDs
  // typical keyboard + mouse device can have 3,4 HID interfaces
  #define CFG_TUH_HID (3 * CFG_TUH_DEVICE_MAX)
@@ -36,7 +43,7 @@ diff -ruN a/Adafruit_TinyUSB_Arduino/src/arduino/ports/rp2040/tusb_config_rp2040
  
  // Number of CDC interfaces
  // FTDI and CP210x are not part of CDC class, only to re-use CDC driver API
-@@ -158,18 +166,20 @@
+@@ -158,18 +173,20 @@
  #define CFG_TUH_CDC_CH34X 1
  
  // RX & TX fifo size
@@ -62,9 +69,85 @@ diff -ruN a/Adafruit_TinyUSB_Arduino/src/arduino/ports/rp2040/tusb_config_rp2040
  
  #ifdef __cplusplus
  }
+diff -ruN a/Adafruit_TinyUSB_Arduino/src/class/cdc/cdc_host.c b/Adafruit_TinyUSB_Arduino/src/class/cdc/cdc_host.c
+--- a/Adafruit_TinyUSB_Arduino/src/class/cdc/cdc_host.c	2026-12-28 21:31:34.646772890 +0100
++++ b/Adafruit_TinyUSB_Arduino/src/class/cdc/cdc_host.c	2026-12-28 21:31:48.707473202 +0100
+@@ -102,6 +102,11 @@
+ } cdch_epbuf_t;
+ 
+ static cdch_interface_t cdch_data[CFG_TUH_CDC];
++// PATCH (Pico2W flasher 28.12.2026): wznawianie odbioru po bledzie transferu - opis przy cdch_xfer_cb
++#define CDCH_RX_PONOW_MAX 250
++volatile uint32_t tuh_cdc_rx_ponow = 0;   // ile razy wznowiono odbior po bledzie (dla szkicu)
++volatile uint32_t tuh_cdc_rx_porzuc = 0;  // ile razy poddano sie po CDCH_RX_PONOW_MAX bledach z rzedu
++static uint8_t cdch_rx_bledy[CFG_TUH_CDC];
+ CFG_TUH_MEM_SECTION static cdch_epbuf_t cdch_epbuf[CFG_TUH_CDC];
+ 
+ //--------------------------------------------------------------------+
+@@ -385,6 +390,7 @@
+       p_cdc->bInterfaceProtocol = itf_desc->bInterfaceProtocol;
+       p_cdc->line.coding        = (cdc_line_coding_t) { 0, 0, 0, 0 };
+       p_cdc->line.control_state.value = 0;
++      cdch_rx_bledy[i] = 0; // PATCH: nowe podlaczenie - licznik ponowien od zera
+       return p_cdc;
+     }
+   }
+@@ -678,15 +684,42 @@
+       p_cdc->daddr            = 0;
+       p_cdc->bInterfaceNumber = 0;
+       p_cdc->mounted = false;
++      cdch_rx_bledy[idx] = 0; // PATCH: nowe podlaczenie zaczyna z zerowym licznikiem ponowien
+       tu_edpt_stream_close(&p_cdc->stream.tx);
+       tu_edpt_stream_close(&p_cdc->stream.rx);
+     }
+   }
+ }
+ 
++// PATCH (Pico2W flasher 28.12.2026): po nieudanym transferze odbioru (blad sekwencji DATA0/DATA1, brak odpowiedzi)
++// oryginal wychodzil bez zlecenia nastepnego odbioru -> host przestawal odpytywac urzadzenie az do restartu hosta USB.
++// Tak bylo przy resecie ESP32-S3 na porcie sprzetowym USB-Serial/JTAG (urzadzenie nie odlacza sie, zeruje DATA0/DATA1):
++// losowo ~co drugi reset Pico tracilo logi startu, a PC (Windows ponawia odbior) nigdy. Teraz odbior zlecany od nowa,
++// najwyzej CDCH_RX_PONOW_MAX razy z rzedu (licznik zerowany po udanym odbiorze i przy podlaczeniu).
++// Liczniki dla szkicu (diagnostyka): ile razy wznowiono odbior i ile razy sie poddano.
++// (zmienne PATCH: przy cdch_data na poczatku pliku)
++
+ bool cdch_xfer_cb(uint8_t daddr, uint8_t ep_addr, xfer_result_t event, uint32_t xferred_bytes) {
+-  // TODO handle stall response, retry failed transfer ...
+-  TU_VERIFY(event == XFER_RESULT_SUCCESS);
++  if (event != XFER_RESULT_SUCCESS) {
++    // PATCH: wznowienie odbioru (STALL bez ponawiania - nie wystepuje na tym porcie, a ponawianie STALL byloby petla)
++    if (event == XFER_RESULT_FAILED) {
++      uint8_t const fidx = get_idx_by_ep_addr(daddr, ep_addr);
++      if (fidx < CFG_TUH_CDC) {
++        cdch_interface_t *fcdc = &cdch_data[fidx];
++        if (fcdc->daddr != 0 && ep_addr == fcdc->stream.rx.ep_addr) {
++          if (cdch_rx_bledy[fidx] < CDCH_RX_PONOW_MAX) {
++            cdch_rx_bledy[fidx]++;
++            tuh_cdc_rx_ponow++;
++            tu_edpt_stream_read_xfer(&fcdc->stream.rx);
++          } else if (cdch_rx_bledy[fidx] == CDCH_RX_PONOW_MAX) {
++            cdch_rx_bledy[fidx]++;
++            tuh_cdc_rx_porzuc++;
++          }
++        }
++      }
++    }
++    return false;
++  }
+ 
+   uint8_t const idx = get_idx_by_ep_addr(daddr, ep_addr);
+   cdch_interface_t *p_cdc = get_itf(idx);
+@@ -716,6 +749,7 @@
+       tu_edpt_stream_read_xfer_complete(&p_cdc->stream.rx, xferred_bytes);
+       tuh_cdc_rx_cb(idx); // invoke receive callback
+     }
++    cdch_rx_bledy[idx] = 0; // PATCH: udany odbior zeruje licznik ponowien
+ 
+     // prepare for next transfer if needed
+     tu_edpt_stream_read_xfer(&p_cdc->stream.rx);
 diff -ruN a/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/hcd_rp2040.c b/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/hcd_rp2040.c
---- a/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/hcd_rp2040.c	2026-12-22 23:56:59.423775308 +0100
-+++ b/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/hcd_rp2040.c	2026-12-22 23:57:05.064761549 +0100
+--- a/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/hcd_rp2040.c	2026-12-28 21:31:14.114561756 +0100
++++ b/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/hcd_rp2040.c	2026-12-28 21:31:58.650633034 +0100
 @@ -170,7 +170,8 @@
          const uint16_t buf_len = bc16 & USB_BUF_CTRL_LEN_MASK;
          ep->remaining_len += buf_len;
@@ -107,7 +190,7 @@ diff -ruN a/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/hcd_rp2040.
      }
    }
    #else
-@@ -394,9 +405,19 @@
+@@ -394,9 +405,26 @@
    }
    #endif
  
@@ -123,12 +206,19 @@ diff -ruN a/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/hcd_rp2040.
      usb_hw_clear->sie_status = USB_SIE_STATUS_DATA_SEQ_ERROR_BITS;
 -    panic("Data Seq Error \n");
 +    if (epx->state == EPSTATE_ACTIVE) {
++      // PATCH (28.12.2026): urzadzenie po resecie bez odlaczenia (ESP32-S3 USB-Serial/JTAG) zaczyna od DATA0, a host
++      // moze czekac na DATA1. Co drugi kolejny blad sekwencji odwracamy oczekiwany PID - transfer ponawiany przez
++      // cdc_host trafia wtedy w zgodna parzystosc niezaleznie od tego, jak sprzet przestawil PID przy bledzie.
++      static uint8_t seq_bledy = 0;
++      if (seq_bledy++ & 1u) {
++        epx->next_pid ^= 1u;
++      }
 +      xfer_complete_isr(epx, XFER_RESULT_FAILED, false);
 +    }
    }
  }
  
-@@ -697,8 +718,8 @@
+@@ -697,8 +725,8 @@
    (void)dev_addr;
    (void)ep_addr;
  
@@ -140,8 +230,8 @@ diff -ruN a/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/hcd_rp2040.
  
  #endif
 diff -ruN a/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/rp2040_usb.c b/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/rp2040_usb.c
---- a/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/rp2040_usb.c	2026-12-22 23:56:59.424168909 +0100
-+++ b/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/rp2040_usb.c	2026-12-22 23:57:05.064796951 +0100
+--- a/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/rp2040_usb.c	2026-12-28 21:31:14.114697165 +0100
++++ b/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/rp2040_usb.c	2026-12-29 12:08:16.599484069 +0100
 @@ -117,9 +117,8 @@
  void __tusb_irq_path_func(bufctrl_write32)(io_rw_32 *buf_reg, uint32_t value) {
    const uint32_t current    = *buf_reg;
@@ -166,9 +256,43 @@ diff -ruN a/Adafruit_TinyUSB_Arduino/src/portable/raspberrypi/rp2040/rp2040_usb.
    *buf_reg16 = value & (uint16_t)~USB_BUF_CTRL_AVAIL; // write other bits first
  
    // Section 4.1.2.7.1 (rp2040) / 12.7.3.7.1 (rp2350) Concurrent access
+@@ -352,6 +350,16 @@
+   io_rw_16 *buf_reg16  = (io_rw_16 *)buf_reg;
+   uint16_t  buf_ctrl16 = *(buf_reg16 + buf_id);
+ 
++  // PATCH (29.12.2026): przestarzaly sygnal "bufor gotowy" po transferze zakonczonym bledem (blad sekwencji, brak
++  // odpowiedzi przy resecie/brownoucie urzadzenia). Od 28.12 cdc_host od razu zleca odbior ponownie, wiec sygnal trafial
++  // na NOWY, jeszcze pusty bufor -> assert w bufctrl_sync16 (rp2040_usb.c, "buf_ctrl & USB_BUF_CTRL_FULL") i restart
++  // Pico (hfox 29.12: 4 razy w 2 h). Bufor bez danych (odbior) / z niewyslanymi danymi (nadawanie) = sygnal nie dotyczy
++  // tego transferu: pomijamy go, bufor zostaje uzbrojony i sprzet zglosi go jeszcze raz, gdy naprawde sie zapelni.
++  if (is_rx ? !(buf_ctrl16 & USB_BUF_CTRL_FULL) : (buf_ctrl16 & USB_BUF_CTRL_FULL)) {
++    hw_endpoint_lock_update(ep, -1);
++    return false;
++  }
++
+   const uint16_t xact_bytes = bufctrl_sync16(ep, is_rx, buf_ctrl16, dpram_buf);
+   const bool     is_last    = buf_ctrl16 & USB_BUF_CTRL_LAST;
+   const bool     is_short   = xact_bytes < ep->max_packet_size;
+diff -ruN a/WiFi/src/WiFiServer.cpp b/WiFi/src/WiFiServer.cpp
+--- a/WiFi/src/WiFiServer.cpp	2026-12-28 21:31:14.114855820 +0100
++++ b/WiFi/src/WiFiServer.cpp	2026-12-28 21:31:14.102642001 +0100
+@@ -189,8 +189,12 @@
+ }
+ 
+ err_t WiFiServer::_accept(tcp_pcb* apcb, err_t err) {
+-    (void) err;
+     DEBUGV("WS:ac");
++    // PATCH (Pico2W flasher 25.12.2026): przy pelnej puli TCP lwIP wola accept z pcb NULL i ERR_MEM -
++    // bez tego sprawdzenia ClientContext(NULL) + tcp_backlog_delayed(NULL) = asercja lwIP -> panic w przerwaniu.
++    if (!apcb || err != ERR_OK) {
++        return ERR_MEM;
++    }
+ 
+     // always accept new PCB so incoming data can be stored in our buffers even before
+     // user calls ::available()
 diff -ruN a/lwIP_Ethernet/src/LwipEthernet.cpp b/lwIP_Ethernet/src/LwipEthernet.cpp
---- a/lwIP_Ethernet/src/LwipEthernet.cpp	2026-12-22 23:56:59.424331895 +0100
-+++ b/lwIP_Ethernet/src/LwipEthernet.cpp	2026-12-22 23:57:05.064152247 +0100
+--- a/lwIP_Ethernet/src/LwipEthernet.cpp	2026-12-28 21:31:14.114784116 +0100
++++ b/lwIP_Ethernet/src/LwipEthernet.cpp	2026-12-28 21:31:14.102689435 +0100
 @@ -68,7 +68,12 @@
  #else
  #if defined(PICO_CYW43_SUPPORTED)
@@ -218,3 +342,17 @@ diff -ruN a/lwIP_Ethernet/src/LwipEthernet.cpp b/lwIP_Ethernet/src/LwipEthernet.
  }
  
  // The when pending worker that's always pending and scheduling the actual ethernet_timeout_worker seems redundant
+diff -ruN a/lwIP_w5500/src/utility/w5500.cpp b/lwIP_w5500/src/utility/w5500.cpp
+--- a/lwIP_w5500/src/utility/w5500.cpp	2026-12-28 21:31:14.114911307 +0100
++++ b/lwIP_w5500/src/utility/w5500.cpp	2026-12-28 21:31:14.102733904 +0100
+@@ -282,7 +282,9 @@
+     setSn_IR(0xFF);
+ 
+     // Wait for socket to change to closed
+-    while (getSn_SR() != SOCK_CLOSED)
++    // PATCH (Pico2W flasher 25.12.2026): limit 100 ms - zawieszony uklad (SPI czyta 0xFF, a nie SOCK_CLOSED) wieszal tu
++    // rdzen az do watchdoga, zamiast pozwolic szkicowi zresetowac modul. Ten sam blad jest w 6.5.0.
++    for (uint32_t t0 = millis(); getSn_SR() != SOCK_CLOSED && millis() - t0 < 100;)
+         ;
+ }
+ 
