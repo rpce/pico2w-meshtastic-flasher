@@ -1,5 +1,3 @@
-> **Dotyczy wyłącznie wersji 1.07.c.** Od 1.08 komunikaty są w programie czytelne, bez kodów – ten plik nie będzie już potrzebny.
-
 # KODY.md - kody komunikatow technicznych Pico2W flashera (od 1.04.a)
 
 Format w logu: `[TAG] #Xnnn wartosc1|wartosc2|...` - wartosci w kolejnosci znacznikow %.. w opisie.

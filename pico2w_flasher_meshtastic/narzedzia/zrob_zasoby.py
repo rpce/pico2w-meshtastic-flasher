@@ -1,4 +1,4 @@
-"""zrob_zasoby.py - strona WWW i skrypt wyslij_firmware.py do programu Pico (od 1.02.v, zastepuje zrob_strone_h.py i zrob_skrypt_h.py).
+"""zrob_zasoby.py - strona WWW i skrypt (wyslij_firmware.py / send_firmware.py z skrypt_zrodlo.py, od 1.09.t) do programu Pico (od 1.02.v, zastepuje zrob_strone_h.py i zrob_skrypt_h.py).
 
 Uruchamiany sam przed kazda kompilacja (hook recipe.hooks.prebuild w platform.local.txt - PRZED skopiowaniem szkicu,
 wiec kompilacja zawsze dostaje swieze pliki). Mozna tez recznie:  python narzedzia/zrob_zasoby.py <folder szkicu>
@@ -11,6 +11,8 @@ glowny opis zostaje - z niego jest pomoc), spakowana Zopfli (pip install zopfli)
 Kontrole (blad = kompilacja przerwana): rozpakowanie == wejscie, okrojony skrypt sie kompiluje i ma ten sam glowny opis
 i te same napisy (pomoc --help), strona po okrojeniu - jesli jest node, sprawdzenie skladni JavaScript.
 Szkic bez folderu strona/ (np. rejestrator FNAC-28) - generator nic nie robi.
+Od 1.09.s-t1: jezyk strony. W plikach strony tekst dla ludzi moze stac jako {{polski||english}} (w jednej linii);
+wybor wg #define JEZYK_EN w .ino (0 = polski, 1 = angielski). Niedomkniety albo pusty znacznik = kompilacja przerwana.
 """
 import ast
 import gzip
@@ -147,6 +149,24 @@ def sprawdz_js(nazwa, kod):
     return "JS OK (node)"
 
 
+_RX_JEZ = re.compile(r"\{\{([^\n]*?)\|\|([^\n]*?)\}\}")
+
+def jezyk_en(ino):
+    m = re.search(r"^#define JEZYK_EN\s+(\d)", open(ino, encoding="utf-8", errors="replace").read(), re.M)
+    return bool(m and m.group(1) == "1")
+
+def jezyk_tekst(t, en, plik):                          # od 1.09.s-t1: {{pl||en}} -> jeden jezyk
+    def zam(m):
+        pl, an = m.group(1), m.group(2)
+        if not pl.strip() or not an.strip() or "{{" in pl or "{{" in an or "||" in an:
+            sys.exit("zrob_zasoby: BLAD - %s linia %d: zly znacznik jezyka %r" % (plik, t.count("\n", 0, m.start()) + 1, m.group(0)[:80]))
+        return an if en else pl
+    w = _RX_JEZ.sub(zam, t)
+    if "{{" in w:
+        i = w.index("{{")
+        sys.exit("zrob_zasoby: BLAD - %s: niedomkniety znacznik jezyka {{ (okolice: %r)" % (plik, w[i:i + 60]))
+    return w
+
 def strona(szkic, ino, ver, cele):
     kat = os.path.join(szkic, "strona")
     pliki = (("LOGJS", "logowanie.js"), ("LOGIN", "logowanie.html"), ("PAGE", "strona.html"))
@@ -155,10 +175,11 @@ def strona(szkic, ino, ver, cele):
     wyj = ["// strona_gz.h - strona WWW Pico (LOGJS, LOGIN, PAGE) bez komentarzy, skompresowana.",
            "// Wygenerowane automatycznie przy kompilacji z folderu strona\\ (narzedzia\\zrob_zasoby.py) - nie edytowac recznie.",
            "#pragma once", "#define STRONA_GZ 1", '#define STRONA_GZ_WERSJA "%s"' % ver]
-    zr = przed = po = 0; info = []
+    zr = przed = po = 0; info = []; en = jezyk_en(ino)
     for nazwa, plik in pliki:
         t = open(os.path.join(kat, plik), encoding="utf-8").read().replace("\r\n", "\n")
         zr += len(t.encode("utf-8"))
+        t = jezyk_tekst(t, en, plik)
         o = okroj_js(t) if plik.endswith(".js") else okroj_html(t)
         kod = o if plik.endswith(".js") else "\n".join(re.findall(r"<script\b[^>]*>(.*?)</script>", o, re.S | re.I))
         if kod.strip():
@@ -169,7 +190,7 @@ def strona(szkic, ino, ver, cele):
     tekst = "\n".join(wyj) + "\n"
     for c in cele:
         open(os.path.join(c, "strona_gz.h"), "w", encoding="utf-8", newline="\n").write(tekst)
-    return "strona_gz.h %s: %d B zrodla, %d B bez komentarzy -> %d B (%s; %s)" % (
+    return ("[EN] " if en else "") + "strona_gz.h %s: %d B zrodla, %d B bez komentarzy -> %d B (%s; %s)" % (
         ver, zr, przed, po, "zopfli" if _zg else "gzip - zainstaluj: pip install zopfli", info[-1] if info else "")
 
 
@@ -188,21 +209,80 @@ def _napisy(drzewo):
     return sorted(w.value for w in ast.walk(drzewo) if isinstance(w, ast.Constant) and isinstance(w.value, str))
 
 
-def skrypt(szkic, ver, cele):
-    p = os.path.join(szkic, "narzedzia", "wyslij_firmware.py")
-    if not os.path.isfile(p):
-        p = os.path.join(szkic, "wyslij_firmware.py")
+SKRYPT_NAZWA = ("wyslij_firmware.py", "send_firmware.py")   # od 1.09.t (runda 9): PL, EN
+
+
+def skrypt_jezyk(t, en, plik="skrypt_zrodlo.py"):     # od 1.09.t (runda 9): zrodlo skryptu -> jeden jezyk
+    """Bloki: linia "#~PL" (albo "#~EN") otwiera blok tylko dla jednego jezyka, linia "#~" go zamyka;
+    w tekscie {{pl||en}} jak na stronie. Linie znacznikow blokow znikaja z wyniku."""
+    out, tryb = [], None
+    for n, l in enumerate(t.split("\n"), 1):
+        s = l.strip()
+        if s in ("#~PL", "#~EN"):
+            if tryb: sys.exit("zrob_zasoby: BLAD - %s linia %d: blok %s w bloku %s" % (plik, n, s, tryb))
+            tryb = s[2:]; continue
+        if s == "#~":
+            if not tryb: sys.exit("zrob_zasoby: BLAD - %s linia %d: #~ bez otwarcia bloku" % (plik, n))
+            tryb = None; continue
+        if tryb and (tryb == "EN") != en: continue
+        out.append(l)
+    if tryb: sys.exit("zrob_zasoby: BLAD - %s: niedomkniety blok #~%s" % (plik, tryb))
+    return jezyk_tekst("\n".join(out), en, plik)
+
+
+_RX_SUMY = re.compile(r"^_SUMY_JEZYKOW = [^\n]*?(  +#[^\n]*)?$", re.M)
+
+
+def suma_skryptu(t):                                   # od 1.09.t: SHA-256 skryptu bez linii _SUMY_JEZYKOW (jak _moja_suma w skrypcie)
+    return hashlib.sha256(re.sub(r"^_SUMY_JEZYKOW = .*\n", "", t, flags=re.M).encode("utf-8")).hexdigest()
+
+
+def skrypty_z_zrodla(szkic):                           # zrodlo -> narzedzia\wyslij_firmware.py i send_firmware.py
+    zr = os.path.join(szkic, "narzedzia", "skrypt_zrodlo.py")
+    if not os.path.isfile(zr):
+        return None
+    t = open(zr, encoding="utf-8").read().replace("\r\n", "\n")
+    wyn = (skrypt_jezyk(t, False), skrypt_jezyk(t, True))
+    sumy = '_SUMY_JEZYKOW = {"pl": "%s", "en": "%s"}' % (suma_skryptu(wyn[0])[:16], suma_skryptu(wyn[1])[:16])   # skrypt porownuje 16 znakow
+    if any(len(_RX_SUMY.findall(w)) != 1 for w in wyn):
+        sys.exit("zrob_zasoby: BLAD - skrypt_zrodlo.py: brak (albo kilka) linii _SUMY_JEZYKOW = {}")
+    wyn = tuple(_RX_SUMY.sub(lambda m: sumy + (m.group(1) or ""), w, count=1) for w in wyn)
+    for nazwa, tekst in zip(SKRYPT_NAZWA, wyn):
+        try:
+            compile(tekst, nazwa, "exec")
+        except SyntaxError as e:
+            sys.exit("zrob_zasoby: BLAD - %s z skrypt_zrodlo.py sie nie kompiluje: %s" % (nazwa, e))
+        p = os.path.join(szkic, "narzedzia", nazwa)
+        if not os.path.isfile(p) or open(p, encoding="utf-8").read().replace("\r\n", "\n") != tekst:
+            if os.path.isfile(p) and os.path.getmtime(p) > os.path.getmtime(zr) + 2:
+                sys.exit("zrob_zasoby: BLAD - narzedzia\\%s zmieniony recznie (nowszy niz skrypt_zrodlo.py). Skrypt powstaje "
+                         "z skrypt_zrodlo.py - przenies zmiany tam (albo usun %s, jesli zmiany niepotrzebne)" % (nazwa, nazwa))
+            open(p, "w", encoding="utf-8", newline="\n").write(tekst)   # tylko po zmianie (data pliku zostaje)
+    return wyn
+
+
+def skrypt(szkic, ver, cele, en=False):
+    gen = skrypty_z_zrodla(szkic)
+    nazwa = SKRYPT_NAZWA[1 if en else 0]
+    if gen:
+        src = gen[1 if en else 0]
+    else:                                              # bez skrypt_zrodlo.py - jak przed runda 9
+        nazwa = SKRYPT_NAZWA[0]
+        p = os.path.join(szkic, "narzedzia", nazwa)
         if not os.path.isfile(p):
-            sys.exit("zrob_zasoby: BLAD - brak narzedzia\\wyslij_firmware.py")
-    src = open(p, encoding="utf-8").read().replace("\r\n", "\n")
+            p = os.path.join(szkic, nazwa)
+            if not os.path.isfile(p):
+                sys.exit("zrob_zasoby: BLAD - brak narzedzia\\wyslij_firmware.py")
+        src = open(p, encoding="utf-8").read().replace("\r\n", "\n")
     m = re.search(r'^WERSJA = "([^"]+)"', src, re.M)
     if not m or m.group(1) != ver:
         sys.exit("zrob_zasoby: BLAD - wyslij_firmware.py ma wersje %s, program %s (podmien skrypt w narzedzia)" % (m.group(1) if m else "?", ver))
-    sha = hashlib.sha256(src.encode("utf-8")).hexdigest()          # suma ZRODLA - ta sama dla pelnego i okrojonego skryptu
+    sha = suma_skryptu(src)                                        # suma ZRODLA - ta sama dla pelnego i okrojonego skryptu
     pelne = ast.parse(src)
     okr_drzewo = _BezOpisow().visit(ast.parse(src))
-    naglowek = ("# wyslij_firmware.py %s - wersja z Pico (bez komentarzy). Pelna wersja z komentarzami: narzedzia\\wyslij_firmware.py\n"
-                "# Pomyslodawca projektu: Rafal Cichosz (rpc)\n" % ver)
+    naglowek = (("# %s %s - wersja z Pico (bez komentarzy). Pelna wersja z komentarzami: narzedzia\\%s\n" % (nazwa, ver, nazwa)) if not en else
+                ("# %s %s - copy from Pico (without comments). Full version with comments: narzedzia\\%s\n" % (nazwa, ver, nazwa))) + \
+                "# Pomyslodawca projektu: Rafal Cichosz (rpc)\n"
     # suma zrodla zaraz po glownym opisie (od 1.02.x) - na koncu pliku bylaby przypisana dopiero PO main()
     okr_drzewo.body.insert(1, ast.parse('_ZRODLO_SHA256 = "%s"' % sha).body[0])
     okr = naglowek + ast.unparse(okr_drzewo) + "\n"
@@ -235,7 +315,7 @@ def skrypt(szkic, ver, cele):
              "%s\n") % (ver, len(b), sha, sha[:16], tablica("SKRYPT_PY_GZ", gz, "%d B -> %d B" % (len(b), len(gz))))
     for c in cele:
         open(os.path.join(c, "skrypt_py.h"), "w", encoding="utf-8", newline="\n").write(tekst)
-    return "skrypt_py.h %s: %d B zrodla, %d B bez komentarzy -> %d B (%s)" % (
+    return ("[EN] " if en else "") + "skrypt_py.h %s: %d B zrodla, %d B bez komentarzy -> %d B (%s)" % (
         ver, len(src.encode("utf-8")), len(b), len(gz), "zopfli" if _zg else "gzip")
 
 
@@ -261,7 +341,7 @@ def main():
     import time
     m2 = re.search(r'^#define PICO_POPR "([^"]*)"', open(ino, encoding="utf-8", errors="replace").read(), re.M)
     pelna = ver + ("." + m2.group(1) if m2 and m2.group(1) else "")
-    wyniki = [w for w in (strona(szkic, ino, ver, cele), skrypt(szkic, ver, cele)) if w]
+    wyniki = [w for w in (strona(szkic, ino, ver, cele), skrypt(szkic, ver, cele, jezyk_en(ino))) if w]
     for w in wyniki:
         print("zrob_zasoby:", w)
     try:                                                # od 1.02.w: wynik kazdej kompilacji do analiza\zasoby.log
