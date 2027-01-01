@@ -59,3 +59,14 @@ desktop.ini
 .env
 *.pem
 *.key
+
+# --- Od 1.10: pliki lokalne i generowane ---
+# wyniki kompilacji i kopie build
+wyniki/
+# synchronizacja (FreeFileSync) - zawiera sciezki lokalne
+*.ffs_batch
+*.ffs_db
+sync.ffs_db
+# klucze (WireGuard i inne) - NIGDY do repozytorium
+private.key
+*.private
